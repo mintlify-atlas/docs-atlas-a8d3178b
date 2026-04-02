@@ -1,0 +1,271 @@
+---
+title: "Scopes"
+description: "Scopes control how long a resolved dependency lives. Factory provides singleton, cached, shared, graph, and unique scopes, plus support for custom scopes and time-to-live expiration."
+---
+
+A scope determines the lifetime of a resolved dependency. When a scope is attached to a factory, Factory caches the resolved instance according to that scope's rules and returns the cached value on subsequent resolutions.
+
+Without a scope, every resolution produces a new instance — the `unique` behavior.
+
+## Built-in scopes
+
+### unique (default)
+
+A new instance is created every time the factory is resolved. This is the default when no scope modifier is applied.
+
+```swift
+extension Container {
+    var service: Factory<MyServiceType> {
+        self { MyService() }  // unique by default
+    }
+}
+```
+
+You can also apply it explicitly:
+
+```swift
+var service: Factory<MyServiceType> {
+    self { MyService() }.unique
+}
+```
+
+### singleton
+
+The same instance is returned to every caller, forever — or until `Scope.singleton.reset()` is called. Unlike other scopes, singletons are **not** managed by a specific container. Two different container instances resolving the same singleton factory return the same object.
+
+```swift
+extension Container {
+    var myService: Factory<MyServiceType> {
+        self { MyService() }.singleton
+    }
+}
+
+let a = container.myService()
+let b = container.myService()
+// a and b are the same instance
+```
+
+<Warning>
+Use singleton scope only when there must be exactly one instance of an object across the entire app. Singletons can make unit testing harder because they're global state.
+</Warning>
+
+### cached
+
+The instance is cached in the container and reused until the cache is reset or the container is deallocated. Two different container instances each maintain their own independent cached copy.
+
+```swift
+extension Container {
+    var cachedService: Factory<MyServiceType> {
+        self { MyService() }.cached
+    }
+}
+
+let a = container.cachedService()
+let b = container.cachedService()
+// a and b are the same instance
+```
+
+Cached scope is Factory's workhorse for testing and general use. Prefer it over singleton unless you specifically need a single global instance.
+
+### shared
+
+The instance is held with a **weak reference**. The same instance is returned as long as at least one strong external reference exists. Once all strong references are released, the next resolution creates a new instance.
+
+```swift
+extension Container {
+    var sharedService: Factory<MyServiceType> {
+        self { MyService() }.shared
+    }
+}
+
+var a: MyServiceType? = container.sharedService()
+var b: MyServiceType? = container.sharedService()
+// a and b are the same instance
+
+a = nil
+b = nil
+// weak reference is gone; next resolution creates a new instance
+var c = container.sharedService()
+```
+
+<Note>
+`shared` only works with class types. Value types cannot be weakly referenced.
+</Note>
+
+### graph
+
+A single instance is reused throughout a single resolution cycle. Once the root resolution completes, the graph cache is cleared. This is useful when a single class implements multiple protocols and you want all dependents within one resolution to receive the same instance.
+
+```swift
+extension Container {
+    var consumer: Factory<ProtocolConsumer> {
+        self { ProtocolConsumer() }
+    }
+    var idProvider: Factory<IDProviding> {
+        self { commonProviding() }
+    }
+    var valueProvider: Factory<ValueProviding> {
+        self { commonProviding() }
+    }
+    private var commonProviding: Factory<MyService> {
+        self { MyService() }.graph
+    }
+}
+```
+
+When `consumer` is resolved, both `idProvider` and `valueProvider` receive the same `MyService` instance because `commonProviding` is scoped to `.graph`.
+
+<Note>
+Every factory that should participate in a shared graph cycle must explicitly use `.graph`. The resolution that initiates the chain is the root; once it completes, the graph cache resets.
+</Note>
+
+## Applying scopes
+
+Use the modifier property for the four named scopes:
+
+```swift
+self { MyService() }.singleton
+self { MyService() }.cached
+self { MyService() }.shared
+self { MyService() }.graph
+self { MyService() }.unique
+```
+
+For custom scopes, use `.scope(_:)`:
+
+```swift
+self { MyService() }.scope(.session)
+```
+
+## Custom scopes
+
+Create custom scopes by adding a static constant to the `Scope` namespace. Custom scopes are instances of `Scope.Cached` (strong references) or `Scope.Shared` (weak references).
+
+```swift
+extension Scope {
+    static let session = Cached()
+}
+```
+
+Attach it to factories that belong to that scope:
+
+```swift
+extension Container {
+    var authenticatedUser: Factory<AuthenticatedUser> {
+        self { AuthenticatedUser() }.scope(.session)
+    }
+    var profileImageCache: Factory<ProfileImageCache> {
+        self { ProfileImageCache() }.scope(.session)
+    }
+}
+```
+
+When the user logs out, reset only the session scope:
+
+```swift
+func logout() {
+    Container.shared.manager.reset(scope: .session)
+}
+```
+
+<Note>
+Declare custom scope instances as `static let`, not `static var`. Using `var` without `@TaskLocal` causes Swift concurrency warnings on access.
+</Note>
+
+## Default scope
+
+Set `manager.defaultScope` to apply a scope to all factories on a container that don't declare their own:
+
+```swift
+extension Container: @retroactive AutoRegistering {
+    func autoRegister() {
+        manager.defaultScope = .cached
+    }
+}
+```
+
+Any factory resolved on that container without an explicit scope modifier will use `.cached` instead of `.unique`.
+
+## Time to live
+
+Add a time-to-live (TTL) interval to a scoped factory. After the interval expires, the next resolution discards the cached instance and creates a new one.
+
+```swift
+extension Container {
+    var authenticatedUser: Factory<AuthenticatedUser> {
+        self { AuthenticatedUser() }
+            .scope(.session)
+            .timeToLive(60 * 20) // 20 minutes
+    }
+}
+```
+
+Accessing the cached value before the interval expires resets the clock. Once expired, the old cached value is discarded on the next access.
+
+## Resetting scopes
+
+<AccordionGroup>
+  <Accordion title="Reset a specific scope on a container">
+    ```swift
+    // Clear the default cached scope
+    Container.shared.manager.reset(scope: .cached)
+
+    // Clear a custom scope
+    Container.shared.manager.reset(scope: .session)
+    ```
+  </Accordion>
+  <Accordion title="Reset all scope caches on a container">
+    ```swift
+    Container.shared.manager.reset(options: .scope)
+    ```
+  </Accordion>
+  <Accordion title="Reset the singleton scope">
+    Singletons are global and not managed by any container. Reset them directly:
+
+    ```swift
+    Scope.singleton.reset()
+    ```
+  </Accordion>
+  <Accordion title="Reset a single factory's cache">
+    ```swift
+    container.myService.reset(options: .scope)
+    ```
+  </Accordion>
+</AccordionGroup>
+
+<Warning>
+Resetting a scope has no effect on instances that have already been resolved and are held by callers. It only changes what happens on the *next* resolution.
+</Warning>
+
+## Scope lifecycle
+
+All scopes except `singleton` are managed by the container. Two separate container instances maintain independent caches:
+
+```swift
+let a = container1.cachedService() // cached in container1
+let b = container2.cachedService() // separate cache in container2
+// a and b are different instances
+```
+
+If a container is deallocated, all its scope caches go with it.
+
+## @TaskLocal singleton
+
+`Scope.singleton` is declared as a `@TaskLocal` variable. This allows you to swap the singleton cache for an isolated task — useful for parallel test execution:
+
+```swift
+// Each task can have its own isolated singleton scope
+@TaskLocal public static var singleton = Singleton()
+```
+
+## ParameterFactory and scopes
+
+By default, a `ParameterFactory` with a scope caches the result of the first call and returns it for all subsequent calls, ignoring any later parameters. Enable per-parameter caching with `.scopeOnParameters`:
+
+```swift
+var parameterService: ParameterFactory<Int, ParameterService> {
+    self { ParameterService(value: $0) }.scopeOnParameters.cached
+}
+```
+
+The parameter type must conform to `Hashable` for per-parameter caching to work.

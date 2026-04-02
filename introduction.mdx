@@ -1,0 +1,76 @@
+---
+title: "Introduction"
+description: "Factory is a modern, compile-time safe, container-based dependency injection library for Swift and SwiftUI."
+---
+
+Factory is a lightweight dependency injection framework for Swift, strongly influenced by SwiftUI. It lets you define, register, and resolve dependencies with a single line of code — with no code generation, no build phases, and no runtime configuration files required.
+
+<CardGroup cols={2}>
+  <Card title="Compile-time safe" icon="shield-check">
+    A factory for a given type must exist or the code won't compile. Missing registrations are caught at build time, not at runtime.
+  </Card>
+  <Card title="Lightweight" icon="feather">
+    Under 1,000 lines of executable code with no external dependencies and near-zero setup overhead.
+  </Card>
+  <Card title="Performant" icon="bolt">
+    Factory structs are lightweight value types, created when needed and immediately discarded. Resolutions are extremely fast.
+  </Card>
+  <Card title="Flexible" icon="sliders">
+    Works with UIKit and SwiftUI, iOS and macOS, MVVM, MVP, Clean, VIPER, and Composition Root patterns.
+  </Card>
+  <Card title="Testable" icon="flask-vial">
+    Override any factory in tests or SwiftUI previews without modifying production code.
+  </Card>
+  <Card title="Documented" icon="book">
+    Extensive DocC documentation covers every class, method, and common use case.
+  </Card>
+</CardGroup>
+
+## How it works
+
+Factory uses containers and computed variables to define dependencies. Each factory is a lightweight struct bound to its container that produces an instance of the desired type when called.
+
+Here is a minimal example. First, register a dependency by extending `Container`:
+
+```swift
+extension Container {
+    var myService: Factory<MyServiceType> {
+        self { MyService() }
+    }
+}
+```
+
+Then inject it anywhere in your code:
+
+```swift
+class ContentViewModel: ObservableObject {
+    @Injected(\.myService) private var myService
+}
+```
+
+The `@Injected` property wrapper resolves `myService` from the shared container when `ContentViewModel` is initialized. If no factory for `myService` exists on the container, the code will not compile.
+
+## Platform requirements
+
+Factory supports the following platforms:
+
+| Platform  | Minimum version |
+| --------- | --------------- |
+| iOS       | 13.0+           |
+| macOS     | 10.15+          |
+| tvOS      | 13.0+           |
+| watchOS   | 8.0+            |
+| visionOS  | 1.0+            |
+
+Factory requires **Swift 5.10** or later and supports **Swift 6** with strict concurrency enabled.
+
+## What's next
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Add Factory to your project with SPM or CocoaPods
+  </Card>
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Define your first factory and inject a dependency in minutes
+  </Card>
+</CardGroup>

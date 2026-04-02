@@ -1,0 +1,132 @@
+---
+title: "Installation"
+description: "Add Factory to your Swift project using Swift Package Manager or CocoaPods."
+---
+
+## Requirements
+
+- Swift 5.10 or later
+- iOS 13+, macOS 10.15+, tvOS 13+, watchOS 8+, or visionOS 1+
+
+## Swift Package Manager
+
+SPM is the recommended way to add Factory to your project.
+
+<Steps>
+  <Step title="Open the package dependency dialog">
+    In Xcode, go to **File → Add Package Dependencies**.
+  </Step>
+  <Step title="Enter the repository URL">
+    Paste the Factory repository URL into the search field:
+
+    ```
+    https://github.com/hmlongco/Factory
+    ```
+  </Step>
+  <Step title="Choose a version">
+    Select **Up to Next Major Version** and enter `2.5.3` as the minimum version. Click **Add Package**.
+  </Step>
+  <Step title="Select the FactoryKit library">
+    When Xcode asks which library to add to your target, select **FactoryKit**. Add it to your app target.
+
+    <Note>
+      The primary library is named `FactoryKit`, not `Factory`. This avoids an SPM naming conflict between the package itself and the `Factory` struct defined inside it. See the note below for details.
+    </Note>
+  </Step>
+  <Step title="Import in your Swift files">
+    Add the import at the top of any file where you use Factory:
+
+    ```swift
+    import FactoryKit
+    ```
+  </Step>
+</Steps>
+
+<Note>
+  **Why FactoryKit?** Swift Package Manager requires that the import name of a library be unique within a package. Because the `Factory` struct is a top-level type in the package, using `import Factory` creates a conflict between the module name and the type name. The `FactoryKit` library resolves this. The original `Factory` library import still works but is deprecated and will be removed in a future release.
+</Note>
+
+## CocoaPods
+
+Factory also supports CocoaPods for projects that require it.
+
+Add the following to your `Podfile`:
+
+```ruby
+pod 'Factory'
+```
+
+Then run:
+
+```bash
+pod install
+```
+
+After installation, import FactoryKit in your Swift files:
+
+```swift
+import FactoryKit
+```
+
+## Multiple installation methods
+
+<CodeGroup>
+
+```swift Package.swift
+// In a Swift package, add to your dependencies:
+.package(url: "https://github.com/hmlongco/Factory", from: "2.5.3")
+
+// Then add to your target:
+.target(
+    name: "MyApp",
+    dependencies: [
+        .product(name: "FactoryKit", package: "Factory")
+    ]
+)
+```
+
+```ruby Podfile
+target 'MyApp' do
+  pod 'Factory'
+end
+```
+
+</CodeGroup>
+
+## Adding FactoryTesting to test targets
+
+If you use Apple's Swift Testing framework or XCTest and want to run tests in parallel, add the **FactoryTesting** library to your test target.
+
+<Steps>
+  <Step title="Add FactoryTesting to your test target">
+    In Xcode, go to your test target's **General** settings. Under **Frameworks and Libraries**, click **+** and add **FactoryTesting**.
+  </Step>
+  <Step title="Import FactoryTesting in your test files">
+    ```swift
+    import FactoryTesting
+    ```
+
+    <Warning>
+      Do **not** add `FactoryTesting` to your app target or any other non-test target. Also do **not** import `FactoryKit` into your test target alongside `FactoryTesting` — this can lead to duplicate factory registrations and indeterminate behavior.
+    </Warning>
+  </Step>
+</Steps>
+
+The `FactoryTesting` library provides the `.container` test trait, which gives each test a fresh, isolated copy of the shared container. This enables safe parallel test execution.
+
+```swift
+import Testing
+import FactoryTesting
+
+@Suite(.container)
+struct MyServiceTests {
+
+    @Test func testLoaded() async {
+        Container.shared.myService.register { MockService() }
+        let model = Container.shared.someViewModel()
+        model.load()
+        #expect(model.isLoaded)
+    }
+
+}
+```

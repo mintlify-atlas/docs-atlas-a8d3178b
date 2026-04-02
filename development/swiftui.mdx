@@ -1,0 +1,212 @@
+---
+title: "SwiftUI Integration"
+description: "Use Factory's property wrappers to inject view models and services into SwiftUI views, with full support for ObservableObject, Observation, and Swift Concurrency."
+---
+
+Factory integrates naturally with SwiftUI through a set of dedicated property wrappers that mirror SwiftUI's own `@StateObject` and `@State` semantics. You can inject view models and services into views the same way you inject any other dependency — through the container.
+
+## StateObject and ObservedObject
+
+You can assign a fully constructed dependency directly to a `@StateObject` or `@ObservedObject` by calling the factory as a function.
+
+```swift
+struct ContentView: View {
+    @StateObject var viewModel = Container.shared.contentViewModel()
+    var body: some View {
+        ...
+    }
+}
+```
+
+<Note>
+If you assign to an `@ObservedObject`, your factory is responsible for managing the object's lifecycle. Use a scope modifier on your factory definition to control how long the instance lives.
+</Note>
+
+## @InjectedObject
+
+`@InjectedObject` removes the need to call `Container.shared` in your view. Provide a keyPath to the factory and the wrapper handles resolution for you.
+
+```swift
+struct ContentView: View {
+    @InjectedObject(\.contentViewModel) private var viewModel
+    var body: some View {
+        ...
+    }
+}
+```
+
+`InjectedObject` uses `@StateObject` under the hood, so ownership is implied — the view owns the instance for its lifetime.
+
+It is available on iOS 14.0, macOS 11.0, tvOS 14.0, and watchOS 7.0 and later.
+
+### Bypassing injection
+
+`InjectedObject` also provides a simple initializer that accepts a pre-built instance directly. This is useful when passing a specific view model into a view, such as in previews or tests.
+
+```swift
+ContentView(viewModel: MockContentViewModel())
+
+// Inside ContentView:
+struct ContentView: View {
+    @InjectedObject private var viewModel: ContentViewModel
+
+    init(viewModel: ContentViewModel) {
+        self._viewModel = InjectedObject(viewModel)
+    }
+}
+```
+
+## View Model Dependencies
+
+When a view model uses `@Injected` internally, Factory resolves its own dependencies automatically. There is no obligation to obtain the view model from Factory at all.
+
+```swift
+class ContentViewModel: ObservableObject {
+    @Injected(\.myService) private var service
+    @Published var results: Results
+
+    func load() async {
+        results = await service.load()
+    }
+}
+
+struct ContentView: View {
+    @StateObject private var viewModel = ContentViewModel()
+    var body: some View {
+        ...
+    }
+}
+```
+
+The view model manages its own dependencies. The view doesn't need to know about them.
+
+If the view model instead receives its dependencies through an initializer, then the factory needs to wire them together.
+
+```swift
+class ContentViewModel: ObservableObject {
+    private let service: MyServiceType
+    init(service: MyServiceType) {
+        self.service = service
+    }
+}
+
+extension Container {
+    var contentViewModel: Factory<ContentViewModel> {
+        self { ContentViewModel(service: myService()) }
+    }
+    var myService: Factory<MyServiceType> {
+        self { MyService() }
+    }
+}
+```
+
+In that case, using `@InjectedObject` in the view makes sense.
+
+## @InjectedObservable (iOS 17+)
+
+Apple's Observation framework (iOS 17, macOS 14) introduces the `@Observable` macro as a more efficient alternative to `ObservableObject`. Factory supports this with the `@InjectedObservable` property wrapper.
+
+```swift
+@Observable
+class ContentViewModel {
+    @ObservationIgnored @Injected(\.myService) private var service
+    var results: Results
+
+    func load() async {
+        results = await service.load()
+    }
+}
+
+struct ContentView: View {
+    @InjectedObservable(\.contentViewModel) var viewModel
+    var body: some View {
+        ...
+    }
+}
+```
+
+Note the `@ObservationIgnored` annotation on the injected property. Because `service` is private and doesn't need to trigger view updates, you should exclude it from Observation tracking.
+
+`InjectedObservable` uses `@State` under the hood and owns the instance. Like `InjectedObject`, the dependency is only resolved once for the lifetime of the view.
+
+It is available on iOS 17.0, macOS 14.0, tvOS 17.0, and watchOS 10.0 and later.
+
+### @Observable with @Injected
+
+You can also use `@Injected` directly inside an `@Observable` class — just remember to add `@ObservationIgnored`.
+
+```swift
+@Observable
+class ContentViewModel {
+    @ObservationIgnored @Injected(\.myService) private var service
+    var results: Results
+}
+```
+
+## Coping With @MainActor
+
+When a view model is isolated to `@MainActor`, the factory definition and its closure must also be annotated.
+
+```swift
+// The view model
+@MainActor
+@Observable
+class ContentViewModel {
+    @ObservationIgnored @Injected(\.myService) private var service
+    var results: Results
+
+    func load() async {
+        results = await service.load()
+    }
+}
+
+// The factory
+extension Container {
+    @MainActor
+    var contentViewModel: Factory<ContentViewModel> {
+        self { @MainActor in ContentViewModel() }
+    }
+}
+
+// The view
+struct ContentView: View {
+    @InjectedObservable(\.contentViewModel) var viewModel
+    var body: some View {
+        ...
+    }
+}
+```
+
+The `@MainActor` annotation is required in two places on the factory: on the computed variable itself, and inside the closure. This ensures that the type is created on the main actor as expected.
+
+<Warning>
+Adding actor isolation to a factory also applies to any subsequent `register` calls. You must include `@MainActor in` inside those closures as well.
+
+```swift
+Container.shared.contentViewModel.register {
+    @MainActor in ContentViewModel()
+}
+```
+</Warning>
+
+## Property Wrapper Summary
+
+<Accordion title="@InjectedObject">
+- For `ObservableObject` view models
+- Available: iOS 14+, macOS 11+
+- Backed by `@StateObject` — the view owns the instance
+- Provides `@Binding` access via `$viewModel`
+</Accordion>
+
+<Accordion title="@InjectedObservable">
+- For `@Observable` models (Observation framework)
+- Available: iOS 17+, macOS 14+
+- Backed by `@State` — the view owns the instance
+- Only resolves the factory once, on first access
+</Accordion>
+
+<Accordion title="@Injected with @ObservationIgnored">
+- Use inside `@Observable` classes for injected dependencies
+- Add `@ObservationIgnored` to prevent Observation from tracking the wrapper
+- Dependency is resolved at initialization time
+</Accordion>

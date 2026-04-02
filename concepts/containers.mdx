@@ -1,0 +1,247 @@
+---
+title: "Containers"
+description: "Containers manage object creation, dependency resolution, and scope caching in Factory. Learn how to use the default container, create your own, and manage state for testing."
+---
+
+A container is a distinct object responsible for managing registrations, resolving dependencies, and maintaining scope caches. You can pass containers around, create multiple instances of the same type, and release them when they're no longer needed — each with its own independent state.
+
+## The default container
+
+Factory ships with a ready-to-use `Container` class. Most projects can extend it directly and never need anything else.
+
+```swift
+public final class Container: SharedContainer {
+    @TaskLocal public static var shared = Container()
+    public let manager: ContainerManager = ContainerManager()
+    public init() {}
+}
+```
+
+Extend it to define factories:
+
+```swift
+extension Container {
+    var service: Factory<MyServiceType> {
+        self { MyService() }
+    }
+}
+```
+
+Then resolve from the shared instance:
+
+```swift
+let service = Container.shared.service()
+```
+
+## Protocols
+
+### ManagedContainer
+
+`ManagedContainer` is the core protocol every container must adopt. It requires a single `ContainerManager` instance that handles all registrations and scope caching for that container.
+
+```swift
+public protocol ManagedContainer: AnyObject, Sendable {
+    var manager: ContainerManager { get }
+}
+```
+
+If your container only conforms to `ManagedContainer` — not `SharedContainer` — it has no static `shared` instance and must be passed directly:
+
+```swift
+class ContentViewModel: ObservableObject {
+    let service: MyServiceType
+    init(container: Container) {
+        service = container.service()
+    }
+}
+```
+
+### SharedContainer
+
+`SharedContainer` extends `ManagedContainer` with a static `shared` instance. This is what enables Service Locator-style access and the `@Injected` property wrappers.
+
+```swift
+public protocol SharedContainer: ManagedContainer {
+    static var shared: Self { get }
+}
+```
+
+Property wrappers like `@Injected` and `@LazyInjected` always resolve from `shared`:
+
+```swift
+class ContentViewModel: ObservableObject {
+    @Injected(\.service) var service
+}
+```
+
+You can also add factories to `SharedContainer` itself. They'll be available on every container type:
+
+```swift
+extension SharedContainer {
+    var commonService: Factory<ServiceType> {
+        self { MyService() }
+    }
+}
+
+// Available on all containers
+let a = Container.shared.commonService()
+let b = MyContainer.shared.commonService()
+```
+
+## Custom containers
+
+In large projects you may want to group related factories into separate containers. Define your own by conforming to `SharedContainer`:
+
+```swift
+public final class MyContainer: SharedContainer {
+    @TaskLocal public static var shared = MyContainer()
+    public let manager = ContainerManager()
+}
+
+extension MyContainer {
+    var cachedService: Factory<ServiceType> {
+        self { MyService() }.cached
+    }
+}
+```
+
+<Note>
+Mark custom containers as `final`. Containers must be `final` to satisfy Swift's concurrency requirements.
+</Note>
+
+Use a keypath pointing to your container with `@Injected`:
+
+```swift
+class ContentViewModel: ObservableObject {
+    @Injected(\MyContainer.cachedService) var cachedService
+}
+```
+
+### Referencing other containers
+
+You can reach across containers by specifying the full path:
+
+```swift
+extension PaymentsContainer {
+    var anotherService: Factory<AnotherService> {
+        self { AnotherService(using: Container.shared.optionalService()) }
+    }
+}
+```
+
+## @TaskLocal isolation
+
+Defining `shared` with `@TaskLocal` enables container isolation per Swift concurrency task. This is especially useful for test parallelization — each test task can swap the container without affecting other tasks.
+
+```swift
+@TaskLocal public static var shared = MyContainer()
+```
+
+<Warning>
+Using `static var` without `@TaskLocal` will cause Swift to issue concurrency warnings when the container is accessed. Either use `@TaskLocal` or declare it as `let` if you don't need isolation.
+</Warning>
+
+## AutoRegistering
+
+`AutoRegistering` lets you run setup code once, before the first resolution on a given container. This is useful for wiring up cross-module registrations or adjusting container manager settings.
+
+```swift
+extension MyContainer: AutoRegistering {
+    func autoRegister() {
+        someService.register { ModuleB.SomeService() }
+    }
+}
+```
+
+`autoRegister()` is called automatically — once — prior to the first factory resolution on that container.
+
+When conforming the built-in `Container` type in Swift 6, add `@retroactive` to silence the conformance warning:
+
+```swift
+extension Container: @retroactive AutoRegistering {
+    func autoRegister() {
+        someService.register { ModuleB.SomeService() }
+        manager.defaultScope = .cached
+    }
+}
+```
+
+<Note>
+Calling `container.manager.reset(options: .all)` resets the auto-registration flag, so `autoRegister()` will be called again on the next resolution.
+</Note>
+
+## The `with` transformation pattern
+
+`with` lets you configure a container inline and return `self`, which is handy in SwiftUI previews and test setup:
+
+```swift
+Container.shared.with {
+    $0.myService.register { MockService() }
+}
+```
+
+In SwiftUI previews, use the `preview` convenience:
+
+```swift
+#Preview {
+    Container.preview {
+        $0.requestUsers.register { MockAsyncRequest { User.mockUsers } }
+    }
+    MainView()
+}
+```
+
+## ContainerManager
+
+Every container holds a `ContainerManager` that stores its registrations and scope caches. You interact with it for testing and state management.
+
+### Resetting
+
+```swift
+container.myService.reset()         // Reset this factory only
+container.manager.reset()           // Clear all registrations and caches
+container.reset()                   // Shortcut for the above
+
+// Reset only registrations, leaving caches intact
+Container.shared.manager.reset(options: .registration)
+
+// Reset only scope caches, leaving registrations intact
+Container.shared.manager.reset(options: .scope)
+
+// Reset a specific scope cache
+Container.shared.manager.reset(scope: .cached)
+```
+
+<Warning>
+Resetting a container has no effect on dependencies that have already been resolved and are held by callers. It only affects the *next* resolution.
+</Warning>
+
+### Push and pop
+
+The manager can save and restore the full container state — registrations, options, and scope caches. This is primarily useful in tests.
+
+```swift
+Container.shared.manager.push()
+
+// Make changes, run tests...
+Container.shared.myService.register { MockService() }
+
+// Restore everything to the state before push()
+Container.shared.manager.pop()
+```
+
+## Releasing a container
+
+If a container goes out of scope, all its registrations and cached objects are released with it.
+
+```swift
+var container = MyContainer()
+let service1 = container.cachedService() // cached
+
+container = MyContainer()                // old container released
+let service2 = container.cachedService() // new instance
+```
+
+<Warning>
+If a container goes out of scope, so will all of its registrations and cached objects.
+</Warning>

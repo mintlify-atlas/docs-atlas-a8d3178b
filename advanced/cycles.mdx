@@ -1,0 +1,161 @@
+---
+title: "Dependency Cycles"
+description: "Understand resolution cycles in Factory, how the graph scope resolves shared instances within a cycle, and how to avoid and debug circular dependencies."
+---
+
+A **resolution cycle** starts the moment you ask Factory to resolve a dependency. That dependency may itself ask for other dependencies, which ask for more, until every object in the tree is fully initialized. When the initial resolution returns, the cycle is complete.
+
+Understanding cycles is important for two reasons:
+
+1. The **graph scope** is specifically designed to share instances _within_ a single cycle — and only within it.
+2. **Circular dependencies** (A depends on B, B depends on A) are a real problem that Factory can detect and report.
+
+---
+
+## Tracing a resolution cycle
+
+Consider this object graph:
+
+```swift
+class CycleDemo {
+    @Injected(\.aService) var aService: AServiceType
+    @Injected(\.bService) var bService: BServiceType
+}
+
+class ImplementsAB: AServiceType, BServiceType {
+    @Injected(\.networkService) var networkService
+    var id: UUID = UUID()
+    var text: String = "AB"
+}
+
+class NetworkService {
+    @LazyInjected(\.preferences) var preferences
+}
+
+class Preferences {}
+```
+
+With these registrations:
+
+```swift
+extension Container {
+    var cycleDemo: Factory<CycleDemo> {
+        self { CycleDemo() }
+    }
+    var aService: Factory<AServiceType> {
+        self { self.implementsAB() }
+    }
+    var bService: Factory<BServiceType> {
+        self { self.implementsAB() }
+    }
+    private var implementsAB: Factory<AServiceType & BServiceType> {
+        self { ImplementsAB() }
+            .graph
+    }
+    var networkService: Factory<NetworkService> {
+        self { NetworkService() }
+    }
+    var preferences: Factory<Preferences> {
+        self { Preferences() }
+    }
+}
+```
+
+Resolving `cycleDemo` produces this trace:
+
+```
+0: Container.cycleDemo<CycleDemo> = N:105553131389696
+1:     Container.aService<AServiceType> = N:105553119821680
+2:         Container.implementsAB<AServiceType & BServiceType> = N:105553119821680
+3:             Container.networkService<NetworkService> = N:105553119770688
+1:     Container.bService<BServiceType> = N:105553119821680
+2:         Container.implementsAB<AServiceType & BServiceType> = C:105553119821680
+```
+
+- `N:` means a new instance was created.
+- `C:` means a cached instance was returned.
+
+`aService` and `bService` both resolve via `implementsAB`. Because `implementsAB` uses `.graph`, the same instance (`105553119821680`) is returned for both — and `networkService` is only created once.
+
+---
+
+## The graph scope
+
+The graph scope caches an instance for the duration of a **single resolution cycle** — the tree rooted at one top-level `Factory.callAsFunction()`. When that resolution completes, the graph cache is cleared.
+
+```swift
+private var implementsAB: Factory<AServiceType & BServiceType> {
+    self { ImplementsAB() }
+        .graph
+}
+```
+
+This is the primary use case for `.graph`: when multiple factories in the same resolution cycle need the _same_ shared instance, but you don't want that instance to persist beyond the cycle.
+
+---
+
+## What happens without a top-level Factory resolution
+
+If you instantiate `CycleDemo` directly with `CycleDemo()` instead of through Factory, each `@Injected` property wrapper initializes independently, starting its own resolution cycle:
+
+```
+0: Container.aService<AServiceType> = N:105553119775792
+1:     Container.implementsAB<...> = N:105553119775792
+2:         Container.networkService<NetworkService> = N:105553119821280
+0: Container.bService<BServiceType> = N:105553119821360
+1:     Container.implementsAB<...> = N:105553119821360
+2:         Container.networkService<NetworkService> = N:105553119821600
+```
+
+Two separate cycles — two separate instances of `ImplementsAB` and two `NetworkService` instances. The graph scope only spans a single cycle, so this produces different objects for `aService` and `bService`.
+
+<Tip>To guarantee that the graph scope works as intended, always resolve the root object through Factory: `Container.shared.cycleDemo()` rather than `CycleDemo()`.</Tip>
+
+---
+
+## Circular dependencies
+
+A true circular dependency is when A needs B and B needs A (directly or transitively). This is an architectural problem — no dependency injection system can resolve it without breaking the cycle somehow.
+
+Factory detects potential circular dependencies by tracking resolution depth. If the depth exceeds `dependencyChainTestMax` (default: `8`), Factory triggers a `fatalError` in debug builds to alert you:
+
+```swift
+// Inspect or adjust in debug builds
+Container.shared.manager.dependencyChainTestMax = 12
+```
+
+<Warning>Increasing `dependencyChainTestMax` does not fix a circular dependency — it only defers the error. If you need to increase it, inspect the dependency graph for genuine cycles first.</Warning>
+
+---
+
+## Breaking a circular dependency
+
+The most common real circular dependency is a **parent/child relationship** where a child needs a reference back to its parent.
+
+Use `.decorator` to set the back-reference _after_ both objects are fully constructed:
+
+```swift
+var parentChildService: Factory<ParentChildService> {
+    self { ParentChildService() }
+        .decorator {
+            $0.child.parent = $0
+        }
+}
+```
+
+The decorator runs after the instance is resolved (including cache hits). By the time the decorator runs, the child is already initialized — so you're just filling in a reference, not triggering another resolution.
+
+---
+
+## LazyInjected and deferred cycles
+
+`@LazyInjected` defers resolution until the property is first accessed, which effectively starts a new resolution cycle at that point. This is why `Preferences` didn't appear in the trace above — `NetworkService` declares it as `@LazyInjected`, so it's not resolved when `NetworkService` is created.
+
+```swift
+class NetworkService {
+    @LazyInjected(\.preferences) var preferences
+    // preferences is resolved the first time it's accessed, not at init
+}
+```
+
+`@LazyInjected` is a practical tool for breaking dependency chains without restructuring your entire object graph.

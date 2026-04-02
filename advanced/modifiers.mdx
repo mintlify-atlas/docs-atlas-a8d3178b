@@ -1,0 +1,269 @@
+---
+title: "Modifiers"
+description: "Configure Factory behavior with scope, decorator, lifetime, and reset modifiers using a SwiftUI-inspired modifier syntax."
+---
+
+Factory uses a modifier syntax inspired by SwiftUI to configure how dependencies are created, cached, and reset. You chain modifiers directly onto a Factory definition or apply them later at runtime.
+
+```swift
+extension Container {
+    var myService: Factory<MyServiceType> {
+        self { MyService() }
+            .singleton
+            .onTest { MockAnalyticsEngine() }
+    }
+}
+```
+
+Modifiers fall into a few categories: **scopes**, **lifetime**, **decorators**, **contexts**, **once**, and **resets**.
+
+---
+
+## Scope modifiers
+
+Scopes define how long a resolved dependency lives. Apply them as properties or method calls on the factory.
+
+<AccordionGroup>
+  <Accordion title=".singleton">
+    The same instance is returned for the entire lifetime of the app. The instance is stored in a global scope, not the container — so it persists even if the container is reset.
+
+    ```swift
+    var analyticsEngine: Factory<AnalyticsEngineType> {
+        self { AnalyticsEngine() }
+            .singleton
+    }
+    ```
+  </Accordion>
+
+  <Accordion title=".cached">
+    The same instance is returned until the container's scope cache is explicitly reset. Unlike `.singleton`, this instance is tied to the container.
+
+    ```swift
+    var sessionManager: Factory<SessionManagerType> {
+        self { SessionManager() }
+            .cached
+    }
+    ```
+  </Accordion>
+
+  <Accordion title=".shared">
+    Returns the same instance as long as at least one strong reference to it exists elsewhere. Once all strong references are released, the next resolution creates a new instance.
+
+    ```swift
+    var coordinator: Factory<Coordinator> {
+        self { Coordinator() }
+            .shared
+    }
+    ```
+
+    <Note>`.shared` only works with class types — structs and enums cannot be weakly referenced.</Note>
+  </Accordion>
+
+  <Accordion title=".graph">
+    Returns the same instance for the duration of a single resolution cycle. Once the top-level resolution completes, the cached instance is discarded.
+
+    ```swift
+    private var implementsAB: Factory<AServiceType & BServiceType> {
+        self { ImplementsAB() }
+            .graph
+    }
+    ```
+
+    This is particularly useful when multiple factories need the same shared instance within one resolution tree, but you don't want that instance to persist beyond the cycle. See [Dependency Cycles](/advanced/cycles) for a detailed walkthrough.
+  </Accordion>
+
+  <Accordion title=".unique">
+    A new instance is created every time the factory is resolved. This is the default behavior — the modifier exists only for explicitness.
+
+    ```swift
+    var requestHandler: Factory<RequestHandler> {
+        self { RequestHandler() }
+            .unique
+    }
+    ```
+  </Accordion>
+
+  <Accordion title=".scope(_ custom)">
+    Assign a custom `Scope` instance. Useful when you need a named scope shared across multiple factories.
+
+    ```swift
+    let sessionScope = Scope.Cached()
+
+    var userProfile: Factory<UserProfile> {
+        self { UserProfile() }
+            .scope(sessionScope)
+    }
+
+    var userPreferences: Factory<UserPreferences> {
+        self { UserPreferences() }
+            .scope(sessionScope)
+    }
+    ```
+
+    Resetting `sessionScope` evicts all factories that use it at once.
+  </Accordion>
+</AccordionGroup>
+
+---
+
+## Lifetime modifier
+
+### `.timeToLive(_ seconds)`
+
+Adds a time-to-live (TTL) expiry to a cached dependency. If the cached item is older than the specified interval, the next resolution discards it and creates a fresh instance.
+
+```swift
+var tokenProvider: Factory<TokenProvider> {
+    self { TokenProvider() }
+        .cached
+        .timeToLive(300) // expire after 5 minutes
+}
+```
+
+<Note>TTL only takes effect when a scope is also applied. On a `.unique` factory it has no impact.</Note>
+
+---
+
+## Decorator modifier
+
+### `.decorator(_ closure)`
+
+Runs a closure every time the factory resolves its dependency — including when a cached instance is returned. Use this to perform post-construction configuration that can't happen inside the initializer.
+
+```swift
+var parentChildService: Factory<ParentChildService> {
+    self { ParentChildService() }
+        .decorator {
+            $0.child.parent = $0
+        }
+}
+```
+
+The decorator receives the fully constructed (or cached) instance. It's ideal for parent/child back-references, logging, or any mutation that must happen after all injection is complete.
+
+---
+
+## Once modifier
+
+### `.once()`
+
+Tells Factory that everything defined before `.once()` in the chain should only be applied on the **first** encounter. Subsequent calls to the same computed variable will skip those modifiers, preserving any overrides applied externally.
+
+```swift
+extension Container {
+    var myService: Factory<MyServiceType> {
+        self { MyService() }
+            .singleton
+            .onTest { MockAnalyticsEngine() }
+            .once()
+    }
+}
+```
+
+With `.once()` in place, you can safely override `myService` from a test or `autoRegister` without the internal `.onTest` context silently winning:
+
+```swift
+// This override will stick because .once() protects the internal .onTest
+Container.shared.myService.onTest { NullAnalyticsEngine() }
+```
+
+<Tip>`.once()` is a useful escape hatch, but a cleaner approach is to move context overrides into `autoRegister` and keep factory definitions free of context modifiers.</Tip>
+
+---
+
+## ParameterFactory modifier
+
+### `.scopeOnParameters`
+
+By default, a `ParameterFactory` with a scope caches the instance created from the **first** parameter it receives, and returns that same cached value regardless of subsequent parameters. `.scopeOnParameters` changes this so that each unique parameter value gets its own cache slot.
+
+The parameter type must conform to `Hashable` for this modifier to be available.
+
+```swift
+var parameterService: ParameterFactory<Int, ParameterService> {
+    self { ParameterService(value: $0) }
+        .scopeOnParameters
+        .cached
+}
+```
+
+---
+
+## Reset modifier
+
+### `.reset(_ options)`
+
+Resets a factory's state immediately, either clearing the scope cache, removing registrations, or both.
+
+```swift
+// Clear only the scope cache, keeping any context overrides
+Container.shared.myService
+    .onTest { NullAnalyticsEngine() }
+    .reset(.scope)
+```
+
+<Warning>Calling `.reset()` without an argument defaults to `.all`, which clears **everything** — including the context override you just set. Always pass an explicit option.</Warning>
+
+The `FactoryResetOptions` enum has these cases:
+
+| Option | Effect |
+|---|---|
+| `.all` | Removes registrations, clears scope caches, and clears contexts |
+| `.registration` | Removes only dynamic registrations |
+| `.scope` | Clears only the scope cache |
+| `.context` | Removes only context-based registrations |
+| `.none` | No-op |
+
+---
+
+## How modifiers interact with the computed variable
+
+Factory definitions are computed variables — they run every time they're accessed. This means modifiers inside the definition are re-applied on every access:
+
+```swift
+extension Container {
+    var myService: Factory<MyServiceType> {
+        self { MyService() }
+            .singleton
+            .onTest { MockAnalyticsEngine() } // re-applied every time
+    }
+}
+```
+
+If you apply an override externally and then resolve through the same computed variable, the internally defined modifier wins because it's applied last:
+
+```swift
+Container.shared.myService.onTest { NullAnalyticsEngine() } // applied first
+let service = Container.shared.myService() // .onTest { MockAnalyticsEngine() } re-applied
+// service is a MockAnalyticsEngine, not NullAnalyticsEngine
+```
+
+**Solutions:**
+
+<Steps>
+  <Step title="Move contexts to autoRegister">
+    Keep the factory definition minimal and register contexts in `autoRegister`, where they won't be overwritten.
+
+    ```swift
+    extension Container: AutoRegistering {
+        public func autoRegister() {
+            #if DEBUG
+            myService.onTest { MockAnalyticsEngine() }
+            #endif
+        }
+    }
+    ```
+  </Step>
+  <Step title="Chain and resolve immediately">
+    Apply the override and resolve in one expression so the override is the last thing applied before resolution.
+
+    ```swift
+    let service = Container.shared.myService
+        .onTest { NullAnalyticsEngine() }
+        .callAsFunction()
+    ```
+  </Step>
+  <Step title="Use .once()">
+    Mark internal modifiers with `.once()` so they are skipped after the first application.
+  </Step>
+</Steps>

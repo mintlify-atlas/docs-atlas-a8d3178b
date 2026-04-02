@@ -1,0 +1,133 @@
+---
+title: "Functional Injection"
+description: "Inject closures and function types instead of protocol-conforming classes, eliminating the need for stub types in many testing scenarios."
+---
+
+Factory is not limited to injecting classes and structs that conform to protocols. You can inject **closures** — bare function types — just as easily. This is called functional injection, and it can dramatically simplify dependencies that don't need the full weight of a protocol, a conforming type, a mock, and a stub.
+
+---
+
+## The pattern
+
+Define a `typealias` for the function signature, then register a factory that returns a closure matching that type:
+
+```swift
+typealias AccountProviding = () async throws -> [Account]
+
+extension Container {
+    var accountProvider: Factory<AccountProviding> {
+        self {{ try await Network.get(path: "/accounts") }}
+    }
+}
+```
+
+Note the **double braces**: the outer braces are the factory closure (which returns a value), and the inner braces are the value being returned — a closure.
+
+The view model uses it exactly like any other injected dependency:
+
+```swift
+class AccountViewModel: ObservableObject {
+    @Injected(\.accountProvider) var accountProvider
+    @Published var accounts: [Account] = []
+
+    @MainActor func load() async {
+        do {
+            accounts = try await accountProvider()
+        } catch {
+            print(error)
+        }
+    }
+}
+```
+
+`accountProvider` is just a function. The view model calls it without knowing whether it's hitting a real network, returning mock data, or throwing a test error.
+
+---
+
+## Testing
+
+Overriding a functional dependency in a test is a one-liner. No mock class, no stub protocol conformance needed:
+
+<Tabs>
+  <Tab title="Happy path">
+    ```swift
+    func testAllAccounts() async {
+        Container.shared.accountProvider.register {{ Account.mockAccounts }}
+        let viewModel = AccountViewModel()
+        try await viewModel.load()
+        XCTAssert(viewModel.accounts.count == 5)
+    }
+    ```
+  </Tab>
+  <Tab title="Empty result">
+    ```swift
+    func testEmptyAccounts() async {
+        Container.shared.accountProvider.register {{ [] }}
+        let viewModel = AccountViewModel()
+        try await viewModel.load()
+        XCTAssert(viewModel.accounts.isEmpty)
+    }
+    ```
+  </Tab>
+  <Tab title="Error case">
+    ```swift
+    func testErrorLoadingAccounts() async {
+        Container.shared.accountProvider.register {{ throw APIError.network }}
+        let viewModel = AccountViewModel()
+        do {
+            try await viewModel.load()
+            XCTFail("Expected error")
+        } catch {
+            // expected
+        }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Each test registers a different closure. There's no class hierarchy, no `MockAccountProvider` type, and no protocol to maintain.
+
+---
+
+## When to use functional injection
+
+Functional injection is a good fit when:
+
+- The dependency has a **single operation** (load, fetch, send).
+- The dependency works naturally as a **free function** or a **static method**.
+- You want to test multiple behaviors (success, empty, error) without creating separate mock types for each.
+- The dependency is a **pure value transform** with no stored state.
+
+It's less suited to dependencies with multiple methods, complex lifecycles, or shared mutable state — those are better modeled with a protocol and a class.
+
+---
+
+## Using free functions directly
+
+You can register any function that matches the typealias signature, including free functions and static methods:
+
+```swift
+// A free function matching the AccountProviding signature
+func fetchAccountsFromDisk() async throws -> [Account] {
+    // load from local storage
+}
+
+Container.shared.accountProvider.register { fetchAccountsFromDisk }
+```
+
+---
+
+## Combining with scopes
+
+Functional factories work with all the same scope modifiers. If the closure itself is stateful or expensive to construct, cache it:
+
+```swift
+extension Container {
+    var accountProvider: Factory<AccountProviding> {
+        self {{ try await Network.get(path: "/accounts") }}
+            .cached
+    }
+}
+```
+
+<Note>Caching here caches the _closure itself_, not the result of calling it. Each call to `accountProvider()` still executes the closure and fetches fresh data — unless the closure itself captures cached state.</Note>

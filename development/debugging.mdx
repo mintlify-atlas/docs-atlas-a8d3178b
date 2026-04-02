@@ -1,0 +1,143 @@
+---
+title: "Debugging"
+description: "Trace dependency resolution, customize logging, use the decorator pattern, and diagnose circular dependency chains with Factory's built-in debug tools."
+---
+
+Factory includes several DEBUG-mode tools that make it easier to understand what your dependency graph looks like, how objects are being resolved, and whether any circular dependencies have crept in.
+
+## Enabling Trace Logging
+
+When you enable tracing, Factory prints a log entry for every object resolved during a resolution cycle — including objects pulled from a scope cache. This gives you a complete picture of your dependency tree at a glance.
+
+```swift
+Container.shared.manager.trace = true
+```
+
+To toggle it:
+
+```swift
+Container.shared.manager.trace.toggle()
+```
+
+<Note>
+Enabling trace logging affects **all** containers, not just the one whose manager you accessed.
+</Note>
+
+### Reading the Trace Output
+
+Each line in the trace shows four pieces of information:
+
+```
+0: Factory.Container.cycleDemo<CycleDemo> = N:105553131389696
+1:     Factory.Container.aService<AServiceType> = N:105553119821680
+2:         Factory.Container.implementsAB<AServiceType & BServiceType> = N:105553119821680
+3:             Factory.Container.networkService<NetworkService> = N:105553119770688
+1:     Factory.Container.bService<BServiceType> = N:105553119821680
+2:         Factory.Container.implementsAB<AServiceType & BServiceType> = C:105553119821680
+```
+
+| Part | Meaning |
+|---|---|
+| Leading number | Depth in the resolution tree (0 is the root) |
+| Container + factory name | Which factory was called |
+| `<Type>` | The resolved type |
+| `N:address` | A **new** instance was created |
+| `C:address` | An **existing** instance was returned from a scope cache |
+
+In the example above, `implementsAB` was created fresh the first time (line 2, `N:`) and returned from cache the second time (line 5, `C:`). This shows that the scope is working as expected and only one instance exists.
+
+Turning on trace is particularly useful when you want to confirm that a shared or singleton scope is doing what you expect, or when you need to understand why a particular object is being resolved multiple times.
+
+<Note>
+The trace shows everything constructed synchronously as part of a single resolution cycle. Dependencies that are resolved lazily after initialization will not appear in that cycle's trace output.
+</Note>
+
+## Custom Logger
+
+By default, trace output is printed to the system log using Swift's `print`. You can replace this with your own logging function.
+
+```swift
+Container.shared.manager.logger = { message in
+    MyLogger.debug("Factory: \(message)")
+}
+```
+
+Like tracing, this change applies to all containers.
+
+## The Decorator Pattern
+
+The decorator lets you observe every dependency resolved by a container — without modifying any factory definitions. This is useful for logging, telemetry, or auditing which services are in use.
+
+```swift
+Container.shared.decorator { dependency in
+    print("Resolved: \(type(of: dependency))")
+}
+```
+
+The closure receives the resolved instance as `Any`. You can inspect it, log it, or conditionally act on it.
+
+Unlike trace logging, the decorator is scoped to the specific container you set it on.
+
+## Circular Dependency Chain Detection
+
+A circular dependency occurs when resolving A requires B, B requires C, and C requires A again — creating an infinite loop.
+
+```swift
+class CircularA {
+    @Injected(\.circularB) var circularB
+}
+
+class CircularB {
+    @Injected(\.circularC) var circularC
+}
+
+class CircularC {
+    @Injected(\.circularA) var circularA  // closes the loop
+}
+```
+
+Attempting to resolve `CircularA` would loop forever. Factory detects this and terminates with a clear diagnostic.
+
+```
+Fatal error: circular dependency chain - CircularA > CircularB > CircularC > CircularA
+```
+
+The chain is printed in the order it was encountered, so you can see exactly where the cycle closes.
+
+<Note>
+Circular dependency detection only runs in DEBUG builds. The detection code is stripped from production builds for performance.
+</Note>
+
+### Fixing a Circular Dependency
+
+The best fix is usually architectural: identify the shared concern that both classes depend on and extract it into a third object. Circular dependencies are often a sign that two types have too much overlap in their responsibilities.
+
+A quick fix, where the relationship is genuinely optional or hierarchical, is to use `@WeakLazyInjected` on one side of the cycle. This breaks the retain cycle and defers resolution until the property is first accessed.
+
+```swift
+class CircularC {
+    @WeakLazyInjected(\.circularA) var circularA
+}
+```
+
+### Adjusting the Detection Threshold
+
+Factory's circular dependency detector fires when the same type appears 8 times in a single resolution cycle (the default `dependencyChainTestMax`). You can adjust this threshold.
+
+```swift
+Container.shared.manager.dependencyChainTestMax = 20
+```
+
+To disable detection entirely, set it to zero:
+
+```swift
+Container.shared.manager.dependencyChainTestMax = 0
+```
+
+## Dependency Chains
+
+Every object that Factory resolves can itself request further dependencies through `@Injected` property wrappers or direct container calls. This forms a dependency chain — a tree of objects constructed together.
+
+The trace output above is a direct view of one such chain. Reading from top to bottom, indentation reflects the nesting depth. A node at depth 2 was required by the node at depth 1 directly above it.
+
+This view is invaluable when you're debugging why a change to one service is affecting something seemingly unrelated — the trace shows you the path.

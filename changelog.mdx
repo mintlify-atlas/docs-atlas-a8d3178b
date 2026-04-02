@@ -1,0 +1,350 @@
+---
+title: "Changelog"
+description: "Release history and notable changes for Factory"
+---
+
+Release history for the Factory Swift dependency injection library. The most recent versions are listed first.
+
+<AccordionGroup>
+
+  <Accordion title="2.5.3 — Latest">
+    **Bug fixes**
+
+    - Fixed a unique scope resolution issue on containers with a non-unique default scope (PR #307).
+    - `Container.reset()` now also resets `defaultScope` and `promiseTriggersError`.
+  </Accordion>
+
+  <Accordion title="2.5.2">
+    **CocoaPods**
+
+    - CocoaPods update for the `Factory` pod. `FactoryTesting` is not supported via CocoaPods.
+  </Accordion>
+
+  <Accordion title="2.5.1">
+    **Improvements**
+
+    - Updated preview helpers for both containers and factories.
+    - Additional documentation for SwiftUI and SwiftUI Previews.
+    - Adds a `preview` convenience function to factories, simplifying preview registrations:
+
+    ```swift
+    #Preview {
+        Container.shared.myService.preview { MockService() }
+        ContentView()
+    }
+    ```
+  </Accordion>
+
+  <Accordion title="2.5.0">
+    **Features**
+
+    - Migrated the primary import library name from `Factory` to `FactoryKit` to resolve SPM naming conflicts between the library and the `Factory` struct. The original `Factory` import is deprecated.
+    - `ParameterFactory` now supports service caching based on parameters via the `scopeOnParameters` modifier.
+    - The `FactoryKit` library change also corrects XCFramework build problems (Issue #252).
+
+    See the [Migration Guide](/migration) for upgrade instructions.
+  </Accordion>
+
+  <Accordion title="2.4.13">
+    **Features**
+
+    - `ParameterFactory` gains support for service caching based on parameters via `scopeOnParameters`.
+  </Accordion>
+
+  <Accordion title="2.4.12">
+    **Features**
+
+    - Added a `mock` convenience function to `SharedContainer` for use in SwiftUI Previews.
+    - New mechanism to enable strict concurrency checking in your own targets.
+  </Accordion>
+
+  <Accordion title="2.4.11">
+    **Changes**
+
+    - Pulled library evolution support due to an SPM `.unsafeFlags` problem (Issue #289).
+    - Removed strict concurrency check flags from the Factory module build to match.
+    - Added `FactoryTesting` library to `Package.swift` (PR #290).
+    - Fixed typos in README and documentation (PR #291).
+  </Accordion>
+
+  <Accordion title="2.4.10">
+    **Features and fixes**
+
+    - Enables library evolution support on release builds (Issue #278).
+    - Potential fix for differing `ObjectIdentifier` values for the same factory when working across modules (Issue #277).
+    - Enables strict concurrency check flags when building the Factory module.
+    - Miscellaneous cleanup around `globalVariableLock`; eliminates `globalDebugInformationMap`.
+  </Accordion>
+
+  <Accordion title="2.4.9">
+    **Bug fixes**
+
+    - Fixed `@Injected` unable to satisfy `Sendable` conformance error (Issue #248).
+  </Accordion>
+
+  <Accordion title="2.4.8">
+    **Bug fixes**
+
+    - Fixed a context issue where GitHub CI `onTest` cases were failing (Issue #288).
+  </Accordion>
+
+  <Accordion title="2.4.7">
+    **Features**
+
+    - Added support for different actor isolations in `ContainerTrait` (PR #287).
+  </Accordion>
+
+  <Accordion title="2.4.6">
+    **Features**
+
+    - Introduced `FactoryTesting` library to fix build errors when mixing Factory and Swift Testing (PR #285).
+    - Added `@TaskLocal` to `Container.shared` and created `ContainerTrait` for use with Swift Testing (PR #272).
+    - Added inline registration sugar to `ContainerTrait` and fixed parallelization (Issue #283).
+    - Added support for `SuiteTrait` (PR #284).
+    - Added trait-with-registration support (Issue #280).
+  </Accordion>
+
+  <Accordion title="2.4.5">
+    **Features and fixes**
+
+    - Updated trace log to differentiate between new instances from a factory definition (F), a registration override (R), and an `onContext` (O) (Issue #267).
+    - Added `@InjectObservable` property wrapper to better support Observation-based `@Observable` classes (Issue #266).
+    - Fixed `resetAndTriggerFatalError` not forwarding `file` and `line` parameters (PR #142).
+    - Fixed documentation typos (PR #253).
+  </Accordion>
+
+  <Accordion title="2.4.4">
+    **Bug fixes**
+
+    - Fixed a warning when annotating context factories with `@MainActor` (Issue #256).
+    - Fixed failure to build XCFramework (Issue #252).
+    - Fixed a typo in the README (Issue #259).
+  </Accordion>
+
+  <Accordion title="2.4.3">
+    **Bug fixes**
+
+    - Added conditional code to fix an `isolated(any)` issue (Issue #250).
+  </Accordion>
+
+  <Accordion title="2.4.2">
+    **Features**
+
+    - Added `isolated(any)` to properly resolve actor-isolated factories.
+  </Accordion>
+
+  <Accordion title="2.4.1">
+    **Features**
+
+    - Added `@DynamicProperty` wrapper (PR #220).
+  </Accordion>
+
+  <Accordion title="2.4.0">
+    **Swift 6 / Xcode 16 update**
+
+    - Updated Factory to properly manage new concurrency warnings and errors in Xcode 16 and Swift 6.
+    - Updated documentation in light of Xcode 16's new Swift Testing framework.
+    - Fixed an issue with `Promised` generating errors during Previews.
+  </Accordion>
+
+  <Accordion title="2.3.2">
+    **Features and fixes**
+
+    - Updated CocoaPods to 1.15.2.
+    - Added public aliases for masked Factory objects (Issue #154).
+    - Fixed key issue when building XCFrameworks (Issue #173).
+    - Added VisionOS target to `Package.swift` (PR #186).
+    - Added Privacy Manifest file (PR #180).
+    - Updated README with an example for Swift's `@Observable` macro (PR #172).
+  </Accordion>
+
+  <Accordion title="2.3.1">
+    **Bug fixes**
+
+    - Fixed `SpinLock` on Linux.
+    - Added a GitHub Action to test on Linux (Issue #113).
+    - Added various type aliases to avoid external naming conflicts (Issue #154).
+  </Accordion>
+
+  <Accordion title="2.3.0">
+    **Performance and bug fixes**
+
+    - Dramatic performance improvements: up to 200% faster in debug builds and up to 400% faster in production builds.
+    - Fixed a bug where registering a context in a factory definition cleared the scope cache (Issue #146).
+    - Updated trace output to also show the actual resolved instance type.
+
+    <Warning>
+    Issue #146 may be a breaking change. If your code registers a context override on a scoped factory and expects the cache to survive, add a manual reset:
+
+    ```swift
+    Container.shared.myService.reset(.scope).onTest { MockService() }
+    ```
+    </Warning>
+  </Accordion>
+
+  <Accordion title="2.2.1">
+    **Features and fixes**
+
+    - Fixed `resetAndTriggerFatalError` not forwarding `file` and `line` parameters to `triggerFatalError` (Issue #133).
+    - Added `Promised` `ParameterFactory` (Issue #133).
+  </Accordion>
+
+  <Accordion title="2.2.0">
+    **Features and breaking changes**
+
+    - Converted `shared` container variables from `var` to `let` (Issue #111).
+    - Added a convenience `reset()` function directly on the container (Issue #111).
+    - Removed `@MainActor` from `@InjectedObject` property wrapper variables (Issue #107).
+    - Fixed registering a new context not clearing the existing cache as `register` did (Issue #114).
+    - Fixed `FactoryContext` not being public (Issue #116).
+    - Updated Modular Application documentation (Issue #121).
+    - Added `resolvedOrNil()` function to `LazyInjected` and `WeakLazyInjected` (Issue #122).
+    - Added keyPath-based global resolution functions for shared containers.
+    - Removed the `register(scope:factory:)` function deprecated in 2.1.
+
+    <Warning>
+    The `shared` container is now a `let`. You can no longer replace it by assignment. Use `reset()` instead.
+
+    ```swift
+    // Before
+    Container.shared = Container()
+
+    // After
+    Container.shared.reset()
+    ```
+
+    The `register(scope:factory:)` function has been removed. Use chained modifiers:
+
+    ```swift
+    container.service.scope(.cached).register { Service() }
+    ```
+    </Warning>
+  </Accordion>
+
+  <Accordion title="2.1.5">
+    **Features**
+
+    - Added time-to-live (TTL) support for scoped instances.
+  </Accordion>
+
+  <Accordion title="2.1.4">
+    **Bug fixes**
+
+    - Fixed singletons in multiple modules keyed with the same type and name (Issue #99).
+    - Fixed building on Linux (Issue #100).
+  </Accordion>
+
+  <Accordion title="2.1.3">
+    **Bug fixes**
+
+    - Fixed singleton scope issue with `SharedContainer` across multiple container types (Issue #92).
+    - Fixed unit test context to detect when run from the command line (Issue #94).
+    - Fixed an issue where a new registration on a factory also clears the singleton cache (Issue #96).
+    - Minor update to trace logging for better presentation of nil optionals.
+  </Accordion>
+
+  <Accordion title="2.1.2 – 2.1.1">
+    **Bug fixes**
+
+    - Fixed a tag issue on GitHub (2.1.2).
+    - Fixed a build error in SPM (2.1.1).
+  </Accordion>
+
+  <Accordion title="2.1.0">
+    **Features**
+
+    - **Contexts** — quickly override a factory for `.onPreview`, `.onDebug`, `.onTest`, and `.onUITest` environments.
+    - **`once` modifier** — runs the factory closure exactly once per factory lifetime.
+    - **Default container scope** — set a default scope for all factories defined in a given container.
+    - **Promised optionals** — factories that warn at runtime when no registration has been provided.
+    - **Singletons span containers** — `Scope.singleton` caches are global rather than per-container.
+    - Factory library source split across multiple files for better organization.
+  </Accordion>
+
+  <Accordion title="2.0.x">
+    **2.0.3**
+    - `AutoRegister` is now re-triggered after resetting registrations.
+
+    **2.0.2**
+    - Fixed: registration on a new container could be overridden by auto-registration on the same factory.
+    - Internal code reorganization for performance.
+
+    **2.0.1**
+    - Fixed: the new scope registration function did not allow scope to be set to `unique`.
+    - Added `watchos.deployment_target = "8.2"` (Issue #54).
+
+    **2.0.0**
+    - True Factory containers for container-based dependency resolution.
+    - Container-based scope caching.
+    - Decorators on containers and factories.
+    - Debug trace support.
+    - Ability to specify scope during dependency assembly and registration.
+    - KeyPath-based property wrappers (`@Injected(\.service)`).
+    - New `@InjectedObject` property wrapper for SwiftUI views.
+    - Fixed circular dependency detection when the same class name is used in separate modules.
+  </Accordion>
+
+  <Accordion title="1.3.x">
+    **1.3.5** — Added specific reset options to factories and property wrappers.
+
+    **1.3.4** — Added `resolve()` function to property wrappers for immediate resolution.
+
+    **1.3.3** — Minor bug fix in circular dependency detection to reset the chain on error.
+
+    **1.3.2** — Increased unit test code coverage to 100%.
+
+    **1.3.1** — Increased unit test code coverage to 98.8%.
+
+    **1.3.0**
+    - Added Graph scope support.
+    - Added circular dependency detection in DEBUG builds.
+    - Fixed shared scope failing on iOS 14.x and earlier (Issue #43).
+  </Accordion>
+
+  <Accordion title="1.2.x">
+    **1.2.9** — Added an `autoRegister` endpoint called before first service resolution.
+
+    **1.2.8** — Added CocoaPods support.
+
+    **1.2.7** — Fixed shared caching behavior with value-based protocols.
+
+    **1.2.6** — Fixed shared caching with non-optional protocol types; fixed type problem with `WeakLazyInjected` and protocol types.
+
+    **1.2.5** — Added `WeakLazyInjected` property wrapper for parent-child relationships.
+
+    **1.2.4** — Switched to recursive lock in scope resolution.
+
+    **1.2.3** — Streamlined critical path through scope caching.
+
+    **1.2.2** — Fixed optional nil lazy injection.
+
+    **1.2.1** — Fixed shared scope when type was optional.
+
+    **1.2.0** — Stable release. Revised structure for `ParameterFactory`, returned to more aggressive locking, revised caching to eliminate multiple locks, unified decorator behavior for new and cached instances.
+  </Accordion>
+
+  <Accordion title="1.1.x and 1.0.x">
+    **1.1.0** — Added `ParameterFactory` for type-safe argument passing.
+
+    **1.0.9** — Conditional per-platform locking strategy; added multithreaded test case.
+
+    **1.0.8** — Revised locking strategy for improved performance.
+
+    **1.0.7** — Fixed issue with factories of the same type.
+
+    **1.0.6** — Fixed caching of optional types.
+
+    **1.0.5** — Fixed unneeded Factory retention in `@Injected` property wrapper; added multiple module demo examples.
+
+    **1.0.4** — Optimized factory cache ID creation.
+
+    **1.0.3** — Streamlined handling of optionals in registrations.
+
+    **1.0.2** — Refactored common scope cache mechanism; allow global scope cache resets.
+
+    **1.0.1** — Improved performance on happy-path factory resolution; split decorator into distinct cached and created variants; fixed `Registration.pop()` when stack is empty.
+
+    **1.0.0** — Initial open source release.
+  </Accordion>
+
+</AccordionGroup>

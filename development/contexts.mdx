@@ -1,0 +1,232 @@
+---
+title: "Contexts"
+description: "Register conditional factory overrides that activate automatically based on the current environment — previews, tests, debug builds, simulator, device, or launch arguments."
+---
+
+Contexts let you attach alternate factory registrations that activate only under specific conditions. Rather than scattering `#if DEBUG` blocks and `ProcessInfo` checks across your codebase, you declare how a dependency should behave in each environment once, and Factory handles the rest.
+
+## What Are Contexts?
+
+A context is a condition under which a factory should resolve to something other than its default. Factory evaluates the current environment when resolving a dependency and picks the first matching context registration, falling back to the default factory if none match.
+
+The most common use case is replacing a real service with a mock during previews or unit tests, without any changes to the calling code.
+
+```swift
+extension Container: AutoRegistering {
+    public func autoRegister() {
+        #if DEBUG
+        analytics
+            .onTest { MockAnalyticsEngine() }
+        #endif
+    }
+}
+```
+
+From this point on, any test that resolves `analytics` will automatically receive `MockAnalyticsEngine` — no per-test registration needed.
+
+## Available Contexts
+
+Factory provides these context types via the `FactoryContextType` enum:
+
+| Context | When it applies |
+|---|---|
+| `.preview` | App is running in Xcode Preview mode |
+| `.test` | App is running under XCTest |
+| `.debug` | App is running in a DEBUG build |
+| `.simulator` | App is running in an Xcode simulator |
+| `.device` | App is running on a physical device |
+| `.arg("name")` | App was launched with a specific argument |
+| `.args(["a", "b"])` | App was launched with any of several arguments |
+
+<Note>
+`.preview`, `.test`, and `.debug` contexts are only evaluated in DEBUG builds. Their associated closures are stripped from release builds entirely. `.simulator` and `.device` are available in both debug and release.
+</Note>
+
+## Shortcut Methods
+
+Each context type has a corresponding shortcut modifier you can chain on a factory.
+
+### .onPreview
+
+Activates when the app is running a SwiftUI Preview.
+
+```swift
+container.myServiceType
+    .onPreview { MockService() }
+```
+
+With this in place, your preview block needs no extra setup:
+
+```swift
+#Preview {
+    ContentView()
+}
+```
+
+### .onTest
+
+Activates when the app is running under XCTest.
+
+```swift
+container.analytics
+    .onTest { MockAnalyticsEngine() }
+```
+
+This is equivalent to — but simpler than — checking the environment manually:
+
+```swift
+// What Factory replaces:
+if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+    container.analytics.register { MockAnalyticsEngine() }
+}
+```
+
+Note that the environment key approach does not work when tests are launched from the command line with `swift test`. The `.onTest` context handles both cases correctly.
+
+### .onDebug
+
+Activates whenever the application is running in debug mode, including in simulators, on devices, and during unit tests.
+
+```swift
+container.analytics
+    .onDebug { StubAnalyticsEngine() }
+```
+
+There is no `.onRelease` context. For release-only behavior, use the standard `.register` syntax.
+
+### .onSimulator / .onDevice
+
+Activates based on whether the app is running in a simulator or on a physical device. Unlike the other contexts, these are available in release builds.
+
+```swift
+container.locationService
+    .onSimulator { MockLocationService() }
+    .onDevice { RealLocationService() }
+```
+
+### .onArg
+
+Activates when the app was launched with a specific argument string. This is the primary tool for UI testing.
+
+```swift
+extension Container: AutoRegistering {
+    public func autoRegister() {
+        #if DEBUG
+        myServiceType
+            .onArg("mock0") { EmptyService() }
+            .onArg("mock1") { MockServiceN(1) }
+            .onArg("error") { MockError(404) }
+        #endif
+    }
+}
+```
+
+In your UI test, pass the argument before launching:
+
+```swift
+final class FactoryDemoUITests: XCTestCase {
+    func testExample() throws {
+        let app = XCUIApplication()
+        app.launchArguments.append("mock1")
+        app.launch()
+
+        let welcome = app.staticTexts["Mock Number 1! for Michael"]
+        XCTAssert(welcome.exists)
+    }
+}
+```
+
+### .onArgs
+
+Similar to `.onArg`, but activates when the app was launched with any one of several arguments.
+
+```swift
+myServiceType
+    .onArgs(["mock0", "mock1", "mock3"]) {
+        EmptyService()
+    }
+```
+
+## The .context() Modifier
+
+You can use `.context(_:)` directly when you want to apply the same factory to multiple context types at once.
+
+```swift
+container.myServiceType
+    .context(.simulator, .test) { MockService() }
+```
+
+Or combine separate contexts with different factories using chaining:
+
+```swift
+container.myServiceType
+    .onPreview { MockService() }
+    .onTest { UnitTestMockService() }
+```
+
+## Context Precedence
+
+When multiple contexts apply simultaneously, Factory evaluates them in this order and uses the first match:
+
+1. `arg` / `args`
+2. `preview` *(DEBUG only)*
+3. `test` *(DEBUG only)*
+4. `simulator`
+5. `device`
+6. `debug` *(DEBUG only)*
+7. Registered factory (if any)
+8. Original factory
+
+## Runtime Arguments
+
+You can also add and remove arguments programmatically at runtime, without relying on launch arguments. This is useful for in-app theme switching or feature flags.
+
+```swift
+FactoryContext.setArg("light", forKey: "theme")
+FactoryContext.removeArg(forKey: "theme")
+```
+
+Pair this with `.onArg` to react to the change:
+
+```swift
+myStyleSystem
+    .onArg("light") { LightTheme() }
+    .onArg("dark") { DarkTheme() }
+```
+
+## Reading the Current Context
+
+You can inspect the current context at runtime via `FactoryContext.current`.
+
+```swift
+let context = FactoryContext.current
+if context.isTest {
+    // running under XCTest
+}
+if context.isPreview {
+    // running in Xcode Preview
+}
+if context.isSimulator {
+    // running in simulator
+}
+```
+
+The full set of properties on `FactoryContext` mirrors the available context types: `isPreview`, `isTest`, `isDebug`, `isSimulator`, and `arguments` for arg-based checks.
+
+## Contexts Are Global
+
+Contexts reflect the entire application's running environment. The app is either in debug mode or it isn't. Either the `"mock1"` argument was passed at launch or it wasn't. There is no per-container or per-instance context.
+
+## Changing a Context on a Scoped Factory
+
+If you add a context registration to a factory that also has a scope, the cached value will not be replaced automatically — the cached instance was already resolved before your context modifier ran. Clear the scope cache explicitly when making this change.
+
+```swift
+Container.shared.myService
+    .onTest { NullAnalyticsEngine() }
+    .reset(.scope)
+```
+
+<Warning>
+Use `.reset(.scope)` to clear only the scope cache. Calling `.reset()` without an argument clears everything, including the context registration you just set.
+</Warning>

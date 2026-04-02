@@ -1,97 +1,89 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "Factory"
+description: "A modern, compile-time safe, container-based dependency injection library for Swift and SwiftUI."
 ---
 
-## Setting up
+Factory is a lightweight, powerful dependency injection framework for Swift. Strongly influenced by SwiftUI, it lets you define, register, and resolve dependencies with a single line of code — with full compile-time safety.
 
-Get your documentation site up and running in minutes.
-
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Add Factory to your Swift project via SPM or CocoaPods
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Quick Start" icon="rocket" href="/quickstart">
+    Define your first factory and inject a dependency in minutes
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="Core Concepts" icon="book" href="/concepts/containers">
+    Understand containers, registrations, resolutions, and scopes
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Testing Guide" icon="flask" href="/development/testing">
+    Mock dependencies for unit tests and SwiftUI previews
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Why Factory?
 
-Everything you need to create world-class documentation.
+Factory takes a modern approach to dependency injection, inspired by SwiftUI's environment system. It requires no code generation, no build phases, and no runtime configuration files.
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
+<CardGroup cols={3}>
+  <Card title="Compile-time safe" icon="shield-check">
+    A factory for a given type must exist or the code won't compile. No more runtime crashes from missing registrations.
   </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
+  <Card title="Lightweight" icon="feather">
+    Under 1,000 lines of executable code with no external dependencies. Zero setup overhead.
   </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
+  <Card title="Performant" icon="bolt">
+    Resolutions are extremely fast. Factory structs are lightweight value types, created and discarded as needed.
   </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+</CardGroup>
 
-## Need inspiration?
+## Get started
 
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Add FactoryKit to your project">
+    In Xcode, go to **File → Add Package Dependencies** and enter the Factory repository URL. Select the `FactoryKit` library target.
+  </Step>
+  <Step title="Define your factories">
+    Extend `Container` with computed variables that return `Factory<YourType>` instances.
+
+    ```swift
+    extension Container {
+        var myService: Factory<MyServiceType> {
+            self { MyService() }
+        }
+    }
+    ```
+  </Step>
+  <Step title="Inject your dependencies">
+    Use `@Injected` in your view models, or call factories directly from the shared container.
+
+    ```swift
+    class ContentViewModel: ObservableObject {
+        @Injected(\.myService) private var myService
+    }
+    ```
+  </Step>
+  <Step title="Mock for tests and previews">
+    Override any factory in tests or SwiftUI previews without changing production code.
+
+    ```swift
+    Container.shared.myService.register { MockService() }
+    ```
+  </Step>
+</Steps>
+
+## Explore the docs
+
+<CardGroup cols={2}>
+  <Card title="Containers" icon="box" href="/concepts/containers">
+    Learn how to define and use single or multiple containers
+  </Card>
+  <Card title="Scopes" icon="clock" href="/concepts/scopes">
+    Control object lifetimes with singleton, cached, shared, and more
+  </Card>
+  <Card title="SwiftUI Integration" icon="apple" href="/development/swiftui">
+    Use Factory with @Observable, @MainActor, and Observation
+  </Card>
+  <Card title="Advanced Modifiers" icon="sliders" href="/advanced/modifiers">
+    Decorators, time-to-live, parameter scoping, and more
+  </Card>
+</CardGroup>

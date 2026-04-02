@@ -1,0 +1,216 @@
+---
+title: "Resolutions"
+description: "Factory supports multiple resolution styles: direct calls, property wrappers, constructor injection, and SwiftUI-specific wrappers. Learn which to use and when."
+---
+
+Once you've defined a factory, you resolve it to obtain a dependency. Factory supports several resolution patterns — from direct calls on a shared container to property wrappers that mirror SwiftUI's `@EnvironmentObject`.
+
+## Calling a factory directly
+
+Every `Factory` conforms to `callAsFunction()`, so you resolve it by calling it like a function. The most common form uses the static `shared` container:
+
+```swift
+class ContentViewModel: ObservableObject {
+    let service = Container.shared.service()
+}
+```
+
+If you hold a container reference, call it directly:
+
+```swift
+class ContentViewModel: ObservableObject {
+    let service: MyServiceType
+    init(container: Container) {
+        service = container.service()
+    }
+}
+```
+
+## Property wrappers
+
+Property wrappers provide an annotation-based resolution pattern similar to SwiftUI's `@EnvironmentObject`. They all resolve from the container's static `shared` instance unless you specify a custom container keypath.
+
+### @Injected
+
+Resolves immediately on initialization. The dependency is acquired when the enclosing type is created.
+
+```swift
+class ContentViewModel: ObservableObject {
+    // Default container
+    @Injected(\.constructedService) var constructed
+
+    // Custom container
+    @Injected(\MyContainer.anotherService) var anotherService
+}
+```
+
+When using `@Observable` (iOS 17+), add `@ObservationIgnored` to avoid property wrapper conflicts with the observation backing store:
+
+```swift
+@Observable class ContentViewModel {
+    @ObservationIgnored
+    @Injected(\.myService) private var myService
+}
+```
+
+### @LazyInjected
+
+Defers resolution until the wrapped value is first accessed. Useful when the dependency isn't needed immediately or when resolving it at initialization would be too early.
+
+```swift
+class ContentViewModel: ObservableObject {
+    @LazyInjected(\.myLazyService) var myLazyService
+}
+```
+
+You can also check whether the lazy value has already been resolved without triggering resolution:
+
+```swift
+deinit {
+    $myService.resolvedOrNil()?.cleanup()
+}
+```
+
+### @WeakLazyInjected
+
+Like `@LazyInjected`, but holds only a weak reference to the resolved instance. The wrapped value type is optional (`T?`) because the reference can be `nil` if no strong reference is held elsewhere.
+
+Useful for delegate patterns and parent/child relationships where the parent should not retain the child.
+
+```swift
+class ContentViewModel: ObservableObject {
+    @WeakLazyInjected(\.parentService) var parentService: ParentService?
+}
+```
+
+### @DynamicInjected
+
+Re-resolves the factory on every property access. Use this when you always want the current resolution result — for example when the factory's registration changes at runtime.
+
+```swift
+class ContentViewModel: ObservableObject {
+    @DynamicInjected(\.myService) var myService
+}
+```
+
+<Warning>
+If your dependency is stateful, use a caching scope such as `.cached` to ensure the same instance is returned. Otherwise, each property access creates a new instance.
+</Warning>
+
+## SwiftUI property wrappers
+
+### @InjectedObject
+
+For `ObservableObject` dependencies in SwiftUI views. It wraps `@StateObject` internally, so the view automatically updates when the object publishes changes.
+
+```swift
+struct ContentView: View {
+    @InjectedObject(\.contentViewModel) var model: ContentViewModel
+    var body: some View {
+        Text(model.text())
+    }
+}
+```
+
+The view model must be registered as a factory:
+
+```swift
+extension Container {
+    var contentViewModel: Factory<ContentViewModel> {
+        self { ContentViewModel() }
+    }
+}
+```
+
+### @InjectedObservable
+
+For `@Observable` dependencies (iOS 17+, macOS 14+). Uses `@State` internally and resolves the dependency only on first access.
+
+```swift
+@available(iOS 17.0, *)
+struct ContentView: View {
+    @InjectedObservable(\.contentViewModel) var viewModel: ContentViewModel
+    var body: some View {
+        Text(viewModel.title)
+    }
+}
+```
+
+## Constructor injection
+
+Pass a container instance to your types and call factories inside the initializer:
+
+```swift
+class ContentViewModel: ObservableObject {
+    let service: MyServiceType
+    init(container: Container) {
+        service = container.service()
+    }
+}
+```
+
+For lazy initialization, store the container and resolve later:
+
+```swift
+class ContentViewModel: ObservableObject {
+    private let container: Container
+
+    private lazy var service3: MyConstructedService = container.constructedService()
+    private lazy var service4: MyServiceType = container.cachedService()
+
+    init(container: Container) {
+        self.container = container
+    }
+}
+```
+
+## ParameterFactory resolution
+
+Pass a required parameter when calling a `ParameterFactory`:
+
+```swift
+class ContentViewModel: ObservableObject {
+    let parameterService: ParameterService
+    init(container: Container, value: Int) {
+        parameterService = container.parameterService(value)
+    }
+}
+```
+
+## Composition root
+
+For Composition Root-style apps, resolve at the application entry point and pass dependencies down through constructors:
+
+```swift
+extension Container {
+    var constructedService: Factory<MyConstructedService> {
+        self { MyConstructedService(service: self.cachedService()) }.singleton
+    }
+    var cachedService: Factory<MyServiceType> {
+        self { MyService() }.cached
+    }
+}
+
+@main
+struct FactoryDemoApp: App {
+    let viewModel = MyViewModel(service: Container.shared.constructedService())
+    var body: some Scene {
+        WindowGroup {
+            ContentView(viewModel: viewModel)
+        }
+    }
+}
+```
+
+## Global keypath resolution
+
+Factory provides a global `resolve` function as an alternative to `@Injected`:
+
+```swift
+class ContentViewModel: ObservableObject {
+    let service1 = resolve(\.constructedService)
+    let service2 = resolve(\MyContainer.anotherService)
+}
+```
+
+The result is identical to using `@Injected` with the same keypath.

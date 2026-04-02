@@ -1,0 +1,209 @@
+---
+title: "Registrations"
+description: "Learn how to define factories in Factory containers, use the sugared syntax, pass runtime parameters, and override registrations for mocking and testing."
+---
+
+A registration in Factory is a computed variable defined in a container extension. It returns a `Factory<T>` that knows how to produce a dependency of the desired type. The container manages the registration's lifecycle, scope, and any overrides.
+
+## Defining a factory
+
+Extend any container and declare a computed variable of type `Factory<YourType>`. The type parameter is usually a protocol, which lets you swap the concrete implementation without changing anything at the call site.
+
+<Tabs>
+  <Tab title="Sugared syntax">
+    ```swift
+    extension Container {
+        var service: Factory<MyServiceType> {
+            self { MyService() }
+        }
+    }
+    ```
+
+    `self { ... }` calls the container's `callAsFunction` method, binding the factory to the enclosing container automatically.
+  </Tab>
+  <Tab title="Formal syntax">
+    ```swift
+    extension Container {
+        var service: Factory<MyServiceType> {
+            Factory(self) { MyService() }
+        }
+    }
+    ```
+
+    Both forms are equivalent. The sugared version is preferred.
+  </Tab>
+</Tabs>
+
+<Note>
+Factories are computed variables — they're transient value types, like SwiftUI `View`s. A new `Factory` struct is created each time the property is accessed and is immediately discarded after its purpose is served. There's no performance penalty; the helper functions are `@inlinable`.
+</Note>
+
+## Scoped registrations
+
+Apply a scope modifier to control how long the resolved instance lives. Without a modifier, every resolution returns a new unique instance.
+
+```swift
+extension Container {
+    var standardService: Factory<MyServiceType> {
+        self { MyService() }           // unique (default)
+    }
+    var cachedService: Factory<MyServiceType> {
+        self { MyService() }.cached    // persists until cache is reset
+    }
+    var singletonService: Factory<SimpleService> {
+        self { SimpleService() }.singleton
+    }
+    var sharedService: Factory<MyServiceType> {
+        self { MyService() }.shared    // weak reference
+    }
+    var sessionService: Factory<SimpleService> {
+        self { SimpleService() }.scope(.session)
+    }
+}
+```
+
+See [Scopes](/concepts/scopes) for a full breakdown of each scope type.
+
+## Constructor injection
+
+Resolve another dependency inside a factory closure by calling the container directly:
+
+```swift
+extension Container {
+    var constructedService: Factory<MyConstructedService> {
+        self { MyConstructedService(service: self.cachedService()) }
+    }
+    var cachedService: Factory<MyServiceType> {
+        self { MyService() }.cached
+    }
+}
+```
+
+Factory tracks the resolution graph and safely handles dependencies between factories in the same container.
+
+## ParameterFactory
+
+When a dependency requires runtime parameters that aren't available at registration time, use `ParameterFactory<ParameterType, ReturnType>`.
+
+```swift
+extension Container {
+    var parameterService: ParameterFactory<Int, ParameterService> {
+        self { ParameterService(value: $0) }
+    }
+}
+```
+
+Resolve it by passing the parameter directly:
+
+```swift
+let service = Container.shared.parameterService(42)
+```
+
+For multiple parameters, use a tuple, dictionary, or struct:
+
+```swift
+extension Container {
+    var multiService: ParameterFactory<(Int, Int), MultipleParameterService> {
+        self { (a, b) in
+            MultipleParameterService(a: a, b: b)
+        }
+    }
+}
+```
+
+<Note>
+`ParameterFactory` is not compatible with `@Injected` property wrappers because there's no way to supply parameters before the wrapper initializes. Resolve these factories directly from the container.
+</Note>
+
+## Promised factories
+
+Use `promised()` for optional dependencies that must be registered by something else before they're resolved. In debug builds, resolving an unregistered promised factory triggers a `fatalError`. In release builds, it returns `nil`.
+
+```swift
+extension Container {
+    var accountLoader: Factory<AccountLoading?> {
+        promised()
+    }
+}
+```
+
+Register the implementation elsewhere — often in `autoRegister()` — before the first resolution:
+
+```swift
+extension Container: @retroactive AutoRegistering {
+    func autoRegister() {
+        accountLoader.register { RealAccountLoader() }
+    }
+}
+```
+
+## Overriding with `.register`
+
+Call `.register` on a factory to replace its closure at runtime. The override is stored in the container and takes effect on the next resolution. The original closure is preserved and can be restored.
+
+```swift
+Container.shared.service.register {
+    MockService()
+}
+```
+
+This is the primary mechanism for providing mocks in tests and SwiftUI previews:
+
+```swift
+struct ContentView_Previews: PreviewProvider {
+    static var previews: some View {
+        let _ = Container.shared.myService.register { MockService() }
+        ContentView()
+    }
+}
+```
+
+## Multiple registrations of the same type
+
+Factory distinguishes registrations by their property name, so you can safely define multiple factories that return the same type:
+
+```swift
+extension Container {
+    var string1: Factory<String> { self { "String 1" } }
+    var string2: Factory<String> { self { "String 2" } }
+    var string3: Factory<String> { self { "String 3" } }
+}
+```
+
+## Registrations inside custom containers
+
+You can define factories as computed variables inside the container class body itself, not just in extensions:
+
+```swift
+final class ServiceContainer: SharedContainer {
+    static var shared = ServiceContainer()
+    var manager = ContainerManager()
+
+    var service1: Factory<MyServiceType> {
+        self { MyService() }
+    }
+}
+```
+
+<Warning>
+Never define a factory as a `lazy var` inside the container class. This creates a retain cycle between the container and the factory, preventing the container from ever being deallocated.
+
+```swift
+// DON'T DO THIS — causes a memory leak
+lazy var service2: Factory<MyServiceType> = self { MyService() }
+```
+</Warning>
+
+## Resetting a registration
+
+Reset a single factory to its original state:
+
+```swift
+container.service.reset()
+```
+
+Or reset all registrations in the container at once:
+
+```swift
+container.manager.reset(options: .registration)
+```

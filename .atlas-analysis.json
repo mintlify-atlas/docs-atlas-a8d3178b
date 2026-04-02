@@ -1,0 +1,97 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Factory",
+  "projectDescription": "A modern, compile-time safe, container-based dependency injection library for Swift and SwiftUI.",
+  "theme": "luma",
+  "primaryColor": "#94cb04",
+  "lightColor": "#545454",
+  "darkColor": null,
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/containers",
+              "concepts/registrations",
+              "concepts/resolutions",
+              "concepts/scopes"
+            ]
+          },
+          {
+            "group": "Development & Testing",
+            "pages": [
+              "development/swiftui",
+              "development/previews",
+              "development/testing",
+              "development/contexts",
+              "development/debugging"
+            ]
+          },
+          {
+            "group": "Advanced Topics",
+            "pages": [
+              "advanced/modifiers",
+              "advanced/modules",
+              "advanced/optionals",
+              "advanced/cycles",
+              "advanced/functional"
+            ]
+          },
+          {
+            "group": "Additional",
+            "pages": [
+              "migration",
+              "changelog"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Compile-time safe dependency injection — unregistered factories cause build errors",
+    "Container-based architecture with support for custom containers",
+    "Flexible scopes: singleton, cached, shared (weak), graph, and unique",
+    "Property wrappers: @Injected, @LazyInjected, @WeakLazyInjected, @InjectedObject, @InjectedObservable",
+    "Contexts for per-environment overrides (preview, test, debug, simulator, device)",
+    "ParameterFactory for runtime-parameterized dependency creation",
+    "Swift Concurrency and @MainActor support with @TaskLocal containers",
+    "SwiftUI Previews support with preview() convenience function",
+    "XCTest and Swift Testing support with FactoryTesting library and @Suite(.container) trait",
+    "AutoRegistering protocol for deferred first-time container setup",
+    "Decorator support for post-resolution dependency manipulation",
+    "Debug tracing to visualize the full dependency resolution tree"
+  ],
+  "publicApiSurface": [
+    "Factory<T>",
+    "ParameterFactory<P, T>",
+    "Container",
+    "SharedContainer protocol",
+    "ManagedContainer protocol",
+    "ContainerManager",
+    "AutoRegistering protocol",
+    "Scope (singleton, cached, shared, graph, unique)",
+    "@Injected property wrapper",
+    "@LazyInjected property wrapper",
+    "@WeakLazyInjected property wrapper",
+    "@DynamicInjected property wrapper",
+    "@InjectedObject property wrapper",
+    "@InjectedObservable property wrapper",
+    "FactoryContextType (preview, test, debug, simulator, device, arg, args)",
+    "FactoryContext",
+    "FactoryModifying protocol",
+    "FactoryResetOptions",
+    "ContainerTrait (.container) for Swift Testing"
+  ]
+}

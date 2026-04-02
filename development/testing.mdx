@@ -1,0 +1,363 @@
+---
+title: "Testing"
+description: "Use Factory's registration overrides, push/pop state management, and Swift Testing container traits to write isolated, parallel-safe unit tests."
+---
+
+Factory is built with testability in mind. You can override any dependency by registering a mock or stub against its factory, and you have several strategies for making sure those overrides don't leak between tests.
+
+## The Test Environment
+
+When Xcode runs a unit test, it launches your full application first. By the time your first test function executes, `@main` has run, `didFinishLaunchingWithOptions` has completed, and the app is idling at `RunLoop.main`. All of your Factory registrations — including any cached scoped values — are already in place.
+
+This means you need to actively manage the container state between tests. Factory gives you the tools to do that.
+
+## Basic Registration Override
+
+Override a factory in a test by calling `.register` on it. The new closure replaces the original for any subsequent resolutions.
+
+```swift
+func testNoAccounts() async {
+    Container.shared.accountLoading.register { MockNoAccounts() }
+    let model = Container.shared.accountsViewModel()
+    await model.load()
+    XCTAssertTrue(model.isLoaded)
+    XCTAssertTrue(model.isEmpty)
+}
+```
+
+You can reach as deep into a dependency chain as needed. If `AccountLoader` depends on a network layer, override the network layer instead and let the real `AccountLoader` run against it.
+
+```swift
+func testNetworkError() async throws {
+    Container.shared.networking.register { MockError(404) }
+    let model = Container.shared.accountsViewModel()
+    await model.load()
+    XCTAssertTrue(model.isError)
+}
+```
+
+## XCTest: push() and pop()
+
+If multiple tests register different values for the same factory, a registration from one test can affect a later test — especially when test ordering changes. Use `push()` and `pop()` in `setUp` and `tearDown` to scope changes to a single test.
+
+```swift
+final class FactoryCoreTests: XCTestCase {
+
+    override func setUp() {
+        Container.shared.manager.push()
+        Container.shared.setupMocks()
+    }
+
+    override func tearDown() {
+        Container.shared.manager.pop()
+    }
+
+    func testNoAccounts() async {
+        Container.shared.accountLoading.register { MockNoAccounts() }
+        let model = Container.shared.accountsViewModel()
+        await model.load()
+        XCTAssertTrue(model.isLoaded)
+        XCTAssertTrue(model.isEmpty)
+    }
+
+    func testError() async {
+        Container.shared.accountLoading.register { MockAccountError(404) }
+        let model = Container.shared.accountsViewModel()
+        await model.load()
+        XCTAssertTrue(model.isError)
+    }
+}
+```
+
+`push()` saves the current registrations and scope cache. `pop()` restores them. Each test starts from the same state regardless of what previous tests changed.
+
+## XCTest: reset()
+
+Alternatively, you can reset the container at the start of each test. This discards all registrations and cached values and returns the container to its initial state.
+
+```swift
+final class FactoryCoreTests: XCTestCase {
+
+    override func setUp() {
+        Container.shared.reset()
+        Container.shared.setupMocks()
+    }
+
+    func testNoAccounts() throws {
+        ...
+    }
+}
+```
+
+This is safe in the majority of cases because your app has already started and obtained what it needed before your tests run.
+
+## Common Setup
+
+Extract shared mock registrations into a container extension to avoid repeating them across test files.
+
+```swift
+extension Container {
+    func setupMocks() {
+        myService.register { MockServiceN(4) }
+        sharedService.register { MockService2() }
+    }
+}
+```
+
+## Swift Testing and FactoryTesting
+
+Swift Testing (Xcode 16) runs tests in parallel by default. If two tests both register different values for the same factory on the same shared container, they can interfere with each other.
+
+The solution is `FactoryTesting`, a separate library that provides the `.container` test trait.
+
+### Installing FactoryTesting
+
+Add `FactoryTesting` to your test target only — not to your app or other targets.
+
+<Tabs>
+  <Tab title="SPM Package.swift">
+    ```swift
+    .testTarget(
+        name: "FactoryTests",
+        dependencies: ["FactoryTesting"]
+    )
+    ```
+  </Tab>
+  <Tab title="Xcode project">
+    In your Xcode project file, add the `FactoryTesting` library to the test target's **Frameworks and Libraries** section.
+  </Tab>
+</Tabs>
+
+<Warning>
+Do **not** import `FactoryKit` into your test target. Doing so can create duplicate factory definitions, leading to indeterminate behavior. `FactoryTesting` already brings in the necessary Factory types.
+</Warning>
+
+### The .container Trait
+
+Apply `.container` to any `@Test` or `@Suite` to give it a fresh, isolated instance of `Container.shared`. Each test sees its own container and its own singleton cache.
+
+```swift
+import Testing
+import FactoryTesting
+
+struct AppTests {
+    @Test(.container)
+    func testA() async {
+        Container.shared.someService.register { ErrorService() }
+        let service = Container.shared.someService()
+        #expect(service.error == "Oops")
+    }
+
+    @Test(.container, arguments: Parameters.allCases)
+    func testB(parameter: Parameters) async {
+        Container.shared.someService.register { MockService(parameter: parameter) }
+        let service = Container.shared.someService()
+        #expect(service.parameter == parameter)
+    }
+}
+```
+
+Because each test runs with its own `@TaskLocal` container, registrations in one test cannot affect another — even when they run in parallel.
+
+### Suite-Level Trait
+
+Apply `.container` to `@Suite` to cover all tests in the suite, including nested child suites. The trait's `isRecursive` property is always `true`.
+
+```swift
+@Suite(.container)
+struct AppTests {
+
+    @Test
+    func testLoaded() async {
+        Container.shared.accountProvider.register { MockProvider(accounts: .sampleAccounts) }
+        let model = Container.shared.someViewModel()
+        model.load()
+        #expect(model.isLoaded)
+    }
+
+    @Test
+    func testEmpty() async {
+        Container.shared.accountProvider.register { MockProvider(accounts: []) }
+        let model = Container.shared.someViewModel()
+        model.load()
+        #expect(model.isEmpty)
+    }
+
+    @Test
+    func testErrors() async {
+        Container.shared.accountProvider.register { MockProvider(error: .notFoundError) }
+        let model = Container.shared.someViewModel()
+        model.load()
+        #expect(model.errorMessage == "Some Error")
+    }
+}
+```
+
+### Inline Registrations with Transforming Sugar
+
+You can move registrations into the `.container` trait itself using a trailing closure. This keeps setup code visible and separate from the test logic.
+
+```swift
+struct AppTests {
+    @Test(.container {
+        $0.someService.register { ErrorService() }
+        $0.someOtherService.register { OtherErrorService() }
+    })
+    func testA() async {
+        let service = Container.shared.someService()
+        let otherService = Container.shared.someOtherService()
+        #expect(service.error == "Oops")
+        #expect(otherService.error == "OtherOops")
+    }
+}
+```
+
+#### Actor-isolated factories
+
+If you have a `@MainActor`-isolated factory, the transforming closure is async — use `await` to bridge the isolation boundary.
+
+```swift
+struct SomeSuite {
+    @Test(.container {
+        await $0.mainActorType.register { @MainActor in MockActorType() }
+    })
+    func foo() {
+        ...
+    }
+}
+```
+
+## Custom Containers
+
+If you have your own `SharedContainer` subclass, you can create a custom trait for it.
+
+<Steps>
+  <Step title="Add @TaskLocal to your container's shared property">
+    ```swift
+    public final class CustomContainer: SharedContainer {
+        @TaskLocal public static var shared = CustomContainer()
+        public let manager = ContainerManager()
+    }
+    ```
+  </Step>
+  <Step title="Define a trait extension in your test target">
+    ```swift
+    extension Trait where Self == ContainerTrait<CustomContainer> {
+        static var customContainer: ContainerTrait<CustomContainer> {
+            .init(shared: CustomContainer.$shared, container: .init())
+        }
+    }
+    ```
+  </Step>
+  <Step title="Use the trait in your tests">
+    ```swift
+    struct AppTests {
+        @Test(.customContainer)
+        func testA() async {
+            ...
+        }
+    }
+    ```
+  </Step>
+</Steps>
+
+### Multiple Containers
+
+If your code uses more than one container, list both traits.
+
+```swift
+struct AppTests {
+    @Test(.container, .customContainer)
+    func testA() async {
+        let sut1 = Container.shared.service()
+        let sut2 = CustomContainer.shared.service()
+        ...
+    }
+}
+```
+
+## Testing Singletons
+
+Singleton scope caches are global — they are not owned by any specific container. Neither `push()`/`pop()` nor `reset()` will clear them.
+
+To reset all singletons:
+
+```swift
+Scope.singleton.reset()
+```
+
+To reset a specific singleton factory:
+
+```swift
+// Reset everything for that factory
+Container.shared.someSingletonFactory.reset()
+
+// Reset just the scope cache
+Container.shared.someSingletonFactory.reset(options: .scope)
+
+// Or register a new instance
+Container.shared.someSingletonFactory.register { MyNewMock() }
+```
+
+<Warning>
+Singletons add complexity to your tests. The `.container` trait wraps both the shared container and the singleton cache, so it handles this for you in Swift Testing. For XCTest, you'll need to reset singletons manually.
+</Warning>
+
+## Passed Containers
+
+For full parallel isolation in XCTest without using `@TaskLocal`, you can create a dedicated container per test and pass it into your view models.
+
+```swift
+final class FactoryCoreTests: XCTestCase {
+
+    var container: Container!
+
+    override func setUp() {
+        container = Container()
+        container.setupMocks()
+    }
+
+    func testSomething() throws {
+        container.myServiceType.register { MockService() }
+        let model = MyViewModel(container: container)
+        model.load()
+        XCTAssertTrue(model.isLoaded)
+    }
+}
+```
+
+This requires your view models and services to accept a container rather than using `Container.shared` or `@Injected` directly.
+
+## UI Testing
+
+For UI tests, you can pass launch arguments to the app and use Factory's `onArg` context to activate mock registrations before the app reaches its first screen.
+
+```swift
+final class FactoryDemoUITests: XCTestCase {
+    func testExample() throws {
+        let app = XCUIApplication()
+        app.launchArguments.append("mock1")
+        app.launch()
+
+        let welcome = app.staticTexts["Mock Number 1! for Michael"]
+        XCTAssert(welcome.exists)
+    }
+}
+```
+
+In the application, respond to the argument using `AutoRegistering`:
+
+```swift
+extension Container: AutoRegistering {
+    public func autoRegister() {
+        #if DEBUG
+        myServiceType
+            .onArg("mock0") { EmptyService() }
+            .onArg("mock1") { MockServiceN(1) }
+            .onArg("error") { MockError(404) }
+        #endif
+    }
+}
+```
+
+See [Contexts](/development/contexts) for the full list of available context types.

@@ -1,0 +1,143 @@
+---
+title: "SwiftUI Previews"
+description: "Override Factory registrations in SwiftUI Previews to supply mock data and control view model state without changing production code."
+---
+
+Factory makes it straightforward to swap in mock services for SwiftUI Previews. Because your view models resolve their dependencies through the container, you can change what they receive by registering an override — no subclassing or parameter threading required.
+
+## Registering an Override
+
+The most direct approach is to call `register` on a factory inside your preview block. The override applies globally for the lifetime of that preview.
+
+```swift
+#Preview {
+    let _ = Container.shared.myService.register { MockServiceN(4) }
+    ContentView()
+}
+```
+
+This overrides `myService` so that any view model created inside `ContentView` receives `MockServiceN(4)` instead of the production `MyService`.
+
+## The .preview() Convenience Function
+
+Because `let _ = Container.shared.xxx.register` appears so frequently, Factory 2.5 added `.preview()` as a shorthand. It calls `register` internally and returns an `EmptyView`, which satisfies SwiftUI's `ViewBuilder` — no `let _ =` needed.
+
+```swift
+#Preview {
+    Container.shared.myService.preview { MockServiceN(4) }
+    ContentView()
+}
+```
+
+<Tip>
+`.preview()` is functionally identical to `.register()`. The only difference is the return type: `EmptyView` instead of `Void`, which removes the need for `let _ =` in the preview body.
+</Tip>
+
+## Multiple Registrations
+
+When you need to override several services at once, use the static `Container.preview` variant. It passes the shared container into a closure, making a series of registrations readable.
+
+```swift
+#Preview {
+    Container.preview {
+        $0.myService.register { MockServiceN(4) }
+        $0.anotherService.register { MockAnotherService() }
+    }
+    ContentView()
+}
+```
+
+This is equivalent to calling `.register` on each factory individually. The closure form just keeps them together in one place.
+
+## Multiple Previews
+
+Each `#Preview` block runs in its own context, so you can supply different data to each one independently.
+
+```swift
+#Preview("Four items") {
+    Container.shared.myService.preview { MockServiceN(4) }
+    ContentView()
+}
+
+#Preview("Empty") {
+    Container.shared.myService.preview { MockServiceN(0) }
+    ContentView()
+}
+```
+
+### Prior to Xcode 15
+
+Before the `#Preview` macro was available, multiple previews required a `Group` and careful ordering of registrations.
+
+```swift
+struct ContentView_Previews: PreviewProvider {
+    static var previews: some View {
+        Group {
+            let _ = Container.shared.myService.register { MockServiceN(4) }
+            let vm1 = ContentViewModel()
+            ContentView(viewModel: vm1)
+
+            let _ = Container.shared.myService.register { MockServiceN(8) }
+            let vm2 = ContentViewModel()
+            ContentView(viewModel: vm2)
+        }
+    }
+}
+```
+
+Since `#Preview` has been back-ported to iOS 13, there is no need to use `PreviewProvider` for new code.
+
+## Common Setup Functions
+
+If you find yourself registering the same set of mocks across many previews, extract them into a container extension.
+
+```swift
+extension Container {
+    func setupMocks() {
+        myService.register { MockServiceN(4) }
+        sharedService.register { MockService2() }
+    }
+}
+
+#Preview {
+    let _ = Container.shared.setupMocks()
+    ContentView()
+}
+```
+
+If you prefer to keep the preview body free of `let _ =`, return `EmptyView` from the setup function.
+
+```swift
+extension Container {
+    func setupMocks() -> EmptyView {
+        myService.register { MockServiceN(4) }
+        sharedService.register { MockService2() }
+        return EmptyView()
+    }
+}
+
+#Preview {
+    Container.shared.setupMocks()
+    ContentView()
+}
+```
+
+## Context-Based Previews
+
+For persistent preview mocks that activate automatically — without any code in the preview block — see [Contexts](/development/contexts). The `.onPreview` modifier registers a dependency that is used whenever the app is running in Xcode Preview mode.
+
+```swift
+extension Container: AutoRegistering {
+    public func autoRegister() {
+        myService.onPreview { MockService() }
+    }
+}
+```
+
+With this in place, your preview can be as simple as:
+
+```swift
+#Preview {
+    ContentView()
+}
+```

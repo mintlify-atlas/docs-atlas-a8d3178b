@@ -1,0 +1,219 @@
+---
+title: "Multiple Modules"
+description: "Patterns for using Factory across multiple Swift modules and targets, including cross-module wiring, adaptor layers, and AutoRegistering."
+---
+
+When your project grows into multiple Swift modules or targets, dependency injection needs some structure. The fundamental challenge is that a module which _uses_ a dependency often can't import the module that _provides_ the concrete implementation — that would create a circular dependency. Factory gives you several patterns to handle this cleanly.
+
+---
+
+## The challenge
+
+Imagine three modules:
+
+- **ModuleP** — defines the `AccountLoading` protocol and shared models.
+- **ModuleA** — displays account data; it imports ModuleP but knows nothing about ModuleB.
+- **ModuleB** — contains `AccountLoader`, the concrete implementation; it imports ModuleP but knows nothing about ModuleA.
+
+```swift
+// ModuleP
+public protocol AccountLoading {
+    func load() -> [Account]
+}
+```
+
+ModuleA needs an `AccountLoading` instance, but it can't import ModuleB to get one. How does it resolve this?
+
+---
+
+## When the protocol and implementation live in the same module
+
+The simplest case: a module provides both the protocol and the concrete class. The factory lives right alongside them.
+
+```swift
+// Networking module
+public protocol Networking {
+    func load<T>() async throws -> T
+}
+
+extension Container {
+    public var network: Factory<Networking> { self { Network() } }
+}
+
+private class Network: Networking {
+    public func load<T>() async throws -> T {
+        // implementation
+    }
+}
+```
+
+The implementation is `private`. Callers can only see the protocol and the factory — never the concrete type. Any module that imports Networking gets a factory it can resolve without knowing about `Network`.
+
+---
+
+## When the implementation lives in a different module
+
+For the ModuleA / ModuleB problem, the solution is:
+
+1. Define the factory in **ModuleP** (where the protocol lives), with a placeholder `nil` closure.
+2. Let the **app** — which can see all modules — wire the real implementation at startup.
+
+<Steps>
+  <Step title="Define a placeholder factory in ModuleP">
+    ```swift
+    // ModuleP
+    extension Container {
+        public var accountLoader: Factory<AccountLoading?> { self { nil } }
+    }
+    ```
+
+    The factory returns `AccountLoading?`. Because ModuleP has no implementation available, the default closure returns `nil`. Any module importing ModuleP can see the factory and resolve it safely.
+  </Step>
+
+  <Step title="Wire the real implementation in the app">
+    The app can import ModuleP, ModuleA, and ModuleB. It uses `AutoRegistering` to substitute the real implementation before any factory resolves.
+
+    ```swift
+    import ModuleP
+    import ModuleA
+    import ModuleB
+
+    extension Container: AutoRegistering {
+        func autoRegister() {
+            accountLoader.register { AccountLoader() }
+        }
+    }
+    ```
+
+    `autoRegister()` is guaranteed to run before the first factory resolution on that container.
+  </Step>
+
+  <Step title="Handle the optional at the call site">
+    Because the factory is typed `Factory<AccountLoading?>`, the resolved value is optional. Guard against it where needed.
+
+    ```swift
+    class ViewModel: ObservableObject {
+        @Injected(\.accountLoader) var loader
+        @Published var accounts: [Account] = []
+
+        func load() {
+            guard let loader else { return }
+            accounts = loader.load()
+        }
+    }
+    ```
+
+    If the app ships and `autoRegister` is never called, the feature silently does nothing instead of crashing.
+  </Step>
+</Steps>
+
+<Note>Avoid force-unwrapping the optional with `var loader: AccountLoading!`. If the registration is ever missing in production, your app crashes — exactly what Factory's safety model is designed to prevent.</Note>
+
+---
+
+## Using `promised()` instead of `self { nil }`
+
+The `self { nil }` pattern is functional but looks odd. Factory 2.1 introduced `promised()` as a cleaner alternative:
+
+```swift
+extension Container {
+    public var accountLoader: Factory<AccountLoading?> { promised() }
+}
+```
+
+`promised()` behaves differently depending on the build:
+
+- **Debug**: triggers a `fatalError` if the factory is resolved before `autoRegister` provides a real implementation. You learn about the missing registration immediately.
+- **Release**: returns `nil` gracefully so the app continues running.
+
+This gives you a "fail fast in development, survive in production" guarantee.
+
+---
+
+## Keeping ModuleP independent of Factory
+
+In some architectures, ModuleP is a pure domain layer that can't depend on Factory at all. In that case, introduce a thin `Services` module:
+
+```
+App
+├── imports ModuleP, ModuleA, ModuleB, Services
+ModuleA → imports ModuleP, Services
+ModuleB → imports ModuleP
+Services → imports ModuleP (defines empty Factory registrations)
+ModuleP → no external dependencies
+```
+
+The empty factory registrations move from ModuleP into the Services module:
+
+```swift
+// Services module
+extension Container {
+    public var accountLoader: Factory<AccountLoading?> { promised() }
+}
+```
+
+The app still wires things together in `autoRegister`. ModuleP remains completely independent.
+
+---
+
+## Adaptor pattern for third-party libraries
+
+When wrapping a third-party library, define an adaptor protocol in your own module so the rest of the app never imports the library directly.
+
+```swift
+// Analytics module
+public protocol Analytics {
+    func event(location: String, name: String)
+}
+
+extension Container {
+    public var analytics: Factory<Analytics> { self { AnalyticsAdaptor() } }
+}
+
+private class AnalyticsAdaptor: Analytics {
+    public func event(location: String, name: String) {
+        // delegate to the third-party SDK
+    }
+}
+```
+
+The adaptor module provides both the protocol and a working default implementation. There's no need to cross-wire from the app — the factory is self-contained. Swapping out the underlying analytics library only requires changing `AnalyticsAdaptor`; all call sites remain untouched.
+
+---
+
+## Testing cross-module setups
+
+Override the factory in a test the same way you do for any factory:
+
+```swift
+func testLoadAccounts() {
+    Container.shared.accountLoader.register { MockAccountLoader() }
+    let viewModel = ViewModel()
+    viewModel.load()
+    XCTAssertFalse(viewModel.accounts.isEmpty)
+}
+```
+
+Or use `push`/`pop` on the container manager to isolate state across tests:
+
+```swift
+override func setUp() {
+    Container.shared.manager.push()
+    Container.shared.accountLoader.register { MockAccountLoader() }
+}
+
+override func tearDown() {
+    Container.shared.manager.pop()
+}
+```
+
+---
+
+## Mix and match
+
+Real-world projects typically use all of these approaches together:
+
+- **Self-contained modules** (Networking, Analytics) own both their protocol and factory.
+- **Cross-module protocols** (AccountLoading) use `promised()` in a shared or protocol module.
+- **Third-party wrappers** use the adaptor pattern.
+- The **app** wires everything together in `autoRegister`.

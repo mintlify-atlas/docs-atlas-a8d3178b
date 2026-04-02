@@ -1,0 +1,133 @@
+---
+title: "Optional Dependencies"
+description: "Use optional factories for dynamic registration, deferred wiring, and safe cross-module dependencies that may not always be present."
+---
+
+Optional factories let you define a dependency that may not exist at resolution time. This is useful for two main scenarios:
+
+1. **Dynamic registration** — the dependency is registered and unregistered based on application state (for example, the logged-in user).
+2. **Cross-module wiring** — the concrete implementation lives in a different module and is registered later by the app. See [Multiple Modules](/advanced/modules) for the full story.
+
+---
+
+## Defining an optional factory
+
+A `Factory<SomeType?>` returns an optional. The default closure can return `nil`:
+
+```swift
+extension Container {
+    var userProviding: Factory<UserProviding?> { self { nil } }
+}
+```
+
+The type system ensures that every call site handles the optional. Nothing about your app's behavior is undefined — it's simply absent until registered.
+
+---
+
+## Dynamic registration
+
+Register a real implementation when application state changes, and reset back to `nil` when that state ends:
+
+```swift
+func authenticated(with user: User) {
+    Container.shared.userProviding.register { UserProvider(user: user) }
+}
+
+func logout() {
+    Container.shared.userProviding.reset()
+}
+```
+
+Calling `register` also clears any cached value from the factory's scope, so the next resolution always gets the freshly registered instance.
+
+Any view model or service that injects `userProviding` will see the registered value when logged in, or `nil` otherwise:
+
+```swift
+class SomeViewModel: ObservableObject {
+    @Injected(\.userProviding) private var provider
+
+    func update(email: String) {
+        provider?.updateEmailAddress(email)
+    }
+}
+```
+
+The property is optional by default because the factory was declared as `Factory<UserProviding?>`. You don't need a separate `@OptionalInjected` wrapper — `@Injected`, `@LazyInjected`, and friends all handle optional types directly.
+
+---
+
+## Avoiding force-unwrapped optionals
+
+You could force-unwrap the optional:
+
+```swift
+@Injected(\.userProviding) private var provider: UserProviding!
+```
+
+Don't. If the registration is missing — due to a forgotten `autoRegister` call, a test teardown issue, or a shipping bug — this crashes. Factory's primary goal is compile-time and runtime safety. Explicit optionals preserve that guarantee.
+
+---
+
+## `promised()` — deferred registration with fail-fast behavior
+
+`promised()` is a cleaner alternative to `self { nil }` for factories that _must_ be registered before use:
+
+```swift
+extension Container {
+    public var accountLoader: Factory<AccountLoading?> { promised() }
+}
+```
+
+The behavior differs by build configuration:
+
+<Tabs>
+  <Tab title="Debug builds">
+    If the factory is resolved before a registration is provided, `promised()` triggers a `fatalError`. You find out immediately, during development, that a module isn't wired up.
+  </Tab>
+  <Tab title="Release builds">
+    `promised()` returns `nil`. The feature won't work, but the app won't crash. Users on a production build are protected.
+  </Tab>
+</Tabs>
+
+`promised()` also eliminates the `self { nil }` noise, making the intent explicit: this factory _promises_ that a registration will be supplied before resolution.
+
+You can control whether `promised()` triggers an error in debug mode via the container manager:
+
+```swift
+// Disable fatalError in debug (e.g. in SwiftUI Previews)
+Container.shared.manager.promiseTriggersError = false
+```
+
+---
+
+## Optional `ParameterFactory`
+
+`promised()` has an overload for `ParameterFactory` as well:
+
+```swift
+extension Container {
+    public var accountLoader: ParameterFactory<AccountID, AccountLoading?> { promised() }
+}
+```
+
+The same debug/release behavior applies.
+
+---
+
+## Resolving optional factories at the call site
+
+Because the factory type is `Factory<T?>`, the resolved value is `T?`. Guard or use optional chaining as appropriate:
+
+```swift
+class ViewModel: ObservableObject {
+    @Injected(\.accountLoader) var loader
+    @Published var accounts: [Account] = []
+
+    func load() {
+        guard let loader else { return }
+        accounts = loader.load()
+    }
+}
+```
+
+This one line of optional handling is the price of compile-time safety. If the wiring is ever missing, the feature degrades gracefully instead of crashing.

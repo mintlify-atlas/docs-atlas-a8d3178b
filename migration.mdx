@@ -1,0 +1,271 @@
+---
+title: "Migration Guide"
+description: "Upgrading to the latest version of Factory"
+---
+
+This guide covers what you need to know when upgrading to Factory 2.5.x, including the switch from `import Factory` to `import FactoryKit`, Swift 6 strict concurrency changes, and the breaking changes introduced in earlier 2.x releases.
+
+## Migrating to FactoryKit (2.5.x)
+
+Factory 2.5 introduces a new primary import library named `FactoryKit`. The original `Factory` import still works but is deprecated and will be removed in a future release.
+
+### Why the rename?
+
+Swift Package Manager has a naming conflict between the `Factory` library and the `Factory` struct defined within it. When SPM resolves the import, the module name shadows the type name, which can cause unexpected compiler errors. Renaming the importable library to `FactoryKit` eliminates this ambiguity.
+
+<Warning>
+This is a breaking change in the sense that you must update your `import` statements. Your factory definitions and resolution calls remain unchanged.
+</Warning>
+
+### Steps to migrate
+
+<Steps>
+  <Step title="Update to the latest package version">
+    In Xcode, select **File > Packages > Update to Latest Package Versions**. This fetches Factory 2.5.x.
+  </Step>
+  <Step title="Reset the package cache">
+    Select **File > Packages > Reset Package Caches**. This ensures Xcode picks up the new `FactoryKit` library product.
+  </Step>
+  <Step title="Swap the linked library in your app target">
+    Go to your application target's **Frameworks, Libraries, and Embedded Content** section. Remove the `Factory` library entry and add the `FactoryKit` library in its place.
+
+    Repeat this for any other targets (extensions, frameworks, modules) that currently link `Factory`.
+  </Step>
+  <Step title="Replace all import statements">
+    Do a global find-and-replace across your project:
+
+    ```swift
+    // Before
+    import Factory
+
+    // After
+    import FactoryKit
+    ```
+
+    In Xcode you can use **Find > Find and Replace in Project** (`⇧⌘H`) to do this in one pass.
+  </Step>
+  <Step title="Clean and build">
+    Run **Product > Clean Build Folder** (`⇧⌘K`), then build. Address any remaining compiler errors, which are typically caused by targets that still reference the old `Factory` library.
+  </Step>
+</Steps>
+
+<Note>
+If you use Swift Testing and the `FactoryTesting` library, add `FactoryTesting` to your **test target only**. Do not add `FactoryKit` to the test target — doing so can create duplicate factory registrations and lead to indeterminate behavior.
+</Note>
+
+---
+
+## Swift 6 strict concurrency (2.4.x and 2.5.x)
+
+Factory 2.4 updated the library to handle Swift 6 strict concurrency warnings and errors introduced in Xcode 16. Factory 2.5 ships with `swiftLanguageVersions: [.version("6"), .v5]` and enables `StrictConcurrency` for all its own targets.
+
+The key change you may notice is that `Container.shared` is now declared with `@TaskLocal`:
+
+```swift
+public final class Container: SharedContainer {
+    @TaskLocal public static var shared = Container()
+    public let manager: ContainerManager = ContainerManager()
+    public init() {}
+}
+```
+
+Similarly, `Scope.singleton` uses `@TaskLocal` storage internally.
+
+### What `@TaskLocal` means for you
+
+`@TaskLocal` makes `Container.shared` safe to read and write from concurrent code without data races. In practice, most applications are unaffected.
+
+The visible consequence is in testing. Because `@TaskLocal` values are scoped to a task, each test task gets its own copy of `Container.shared` when you use the `.container` trait from `FactoryTesting`:
+
+```swift
+import Testing
+import FactoryTesting
+
+@Suite(.container)
+struct MyTests {
+    @Test func testLoaded() async {
+        Container.shared.accountProvider.register { MockProvider(accounts: .sampleAccounts) }
+        let model = Container.shared.someViewModel()
+        model.load()
+        #expect(model.isLoaded)
+    }
+}
+```
+
+The `.container` trait isolates each test's mutations to `Container.shared`, making parallel test execution safe without manual cleanup.
+
+<Warning>
+If you were previously assigning a new instance directly to `Container.shared` (e.g., `Container.shared = Container()`), that no longer compiles. Use `Container.shared.reset()` instead to clear registrations and caches.
+
+```swift
+// Before (2.1.x and earlier)
+Container.shared = Container()
+
+// After
+Container.shared.reset()
+```
+</Warning>
+
+---
+
+## Migrating from Factory 1.x to 2.0
+
+Factory 2.0 is a ground-up redesign. The following sections show the key differences.
+
+### Defining a factory
+
+In Factory 1.x, factories were static variables on the container class. In 2.0 they are computed variables on the container instance.
+
+```swift
+extension Container {
+    // Factory 1.x
+    static var service = Factory<ServiceType> { MyService() }
+
+    // Factory 2.0+
+    var service: Factory<ServiceType> { self { MyService() } }
+}
+```
+
+The type annotation is required in 2.0. The `self { ... }` shorthand asks the enclosing container to create a properly bound `Factory` for you, equivalent to `Factory(self) { MyService() }`.
+
+### Resolving a factory
+
+```swift
+// Factory 1.x — service locator via static call
+let service = Container.service()
+
+// Factory 2.0+ — via shared instance
+let service = Container.shared.service()
+
+// Factory 2.0+ — via injected container
+let service = container.service()
+```
+
+### Property wrappers
+
+The `@Injected` property wrapper now uses a keyPath instead of a static factory reference.
+
+```swift
+// Factory 1.x
+@Injected(Container.service) var service: ServiceType
+
+// Factory 2.0+
+@Injected(\.service) var service: ServiceType
+```
+
+See `Injected`, `LazyInjected`, `WeakLazyInjected`, `InjectedObject`, and `InjectedObservable` for the full set of available wrappers.
+
+### Registering overrides
+
+```swift
+// Factory 1.x — global static override
+Container.service.register { MockService() }
+
+// Factory 2.0+ — on the container instance
+container.service.register { MockService() }
+
+// Factory 2.0+ — on the shared container
+Container.shared.service.register { MockService() }
+```
+
+### Scopes
+
+Scopes are now attached as modifiers on the factory definition rather than as a separate parameter.
+
+```swift
+extension Container {
+    // Factory 1.x — scope passed to initializer
+    static var service = Factory<ServiceType>(scope: .singleton) { MyService() }
+
+    // Factory 2.0+ — scope as a modifier
+    var service: Factory<ServiceType> {
+        self { MyService() }.singleton
+    }
+}
+```
+
+All standard scopes (`singleton`, `cached`, `shared`, `graph`, `unique`) are available as modifier shortcuts. You can also compose multiple modifiers:
+
+```swift
+var decoratedService: Factory<MyServiceType> {
+    self { MyService() }
+        .shared
+        .decorator { print("Resolved: \($0)") }
+}
+```
+
+### Resetting
+
+In Factory 1.x, registrations and scope caches were global state. In 2.0 they live on the container.
+
+```swift
+// Reset everything on the shared container
+Container.shared.manager.reset()
+
+// Reset registrations only (leave caches intact)
+Container.shared.manager.reset(options: .registration)
+
+// Reset scope caches only (leave registrations intact)
+Container.shared.manager.reset(options: .scope)
+
+// Reset a specific scope cache
+Container.shared.manager.reset(scope: .cached)
+```
+
+You can also call the convenience method directly on the container:
+
+```swift
+Container.shared.reset()
+```
+
+---
+
+## 2.2.x breaking changes
+
+### Shared container is now a `let`
+
+In 2.2, the `shared` container property changed from `var` to `let`. Assigning a new container to `Container.shared` no longer compiles.
+
+```swift
+// Before (2.1 and earlier)
+Container.shared = Container()
+
+// After (2.2+)
+Container.shared.reset()
+```
+
+### Deprecated registration function removed
+
+The `register(scope:factory:)` function deprecated in 2.1 was removed in 2.2. Use the chained scope modifier and `register` instead.
+
+```swift
+// Removed
+container.service.register(scope: .cached) { Service() }
+
+// Replacement
+container.service.scope(.cached).register { Service() }
+```
+
+---
+
+## 2.3.x breaking changes
+
+### Context registration clears scope cache
+
+Registering a context override (`.onTest`, `.onPreview`, `.onDebug`) on a scoped factory now clears that factory's scope cache, matching the behavior of `register`. If your code expected context overrides to leave the cache intact, add a manual reset:
+
+```swift
+Container.shared.myService.reset(.scope).onTest { MockService() }
+```
+
+---
+
+## 2.1.x changes worth knowing
+
+Factory 2.1 introduced several useful additions that are safe, non-breaking upgrades:
+
+- **Contexts** — `.onDebug`, `.onTest`, `.onPreview`, `.onArg`, `.onArgs` modifiers for environment-specific overrides.
+- **`once` modifier** — runs the factory closure exactly once per factory lifetime.
+- **Default container scope** — set a default scope for all factories in a container.
+- **Promised optionals** — factories that warn at runtime if a registration is never provided.
+- **Singletons span containers** — `Scope.singleton` caches are global, not per-container.
